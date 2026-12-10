@@ -183,7 +183,13 @@ mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 # ---- sign -----------------------------------------------------------------------------
 "$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk" 2>/dev/null \
   || "$BT/zipalign.exe" -f 4 "$O/base.apk" "$O/aligned.apk"
-KS="$WS/build/debug.keystore"
+# One signing key for every build, so a new build installs over the last one (the
+# same reason upstream has one). This key is in the repository: it is a debug key
+# for a personal build, and a build made on another machine has to be able to
+# replace the one that is installed. A key made for the run would not: Android
+# refuses a package with a different signature, and the user would have to
+# uninstall, which throws away the prepared iOS system.
+KS="${KEYSTORE_FILE:-$WS/scripts-15pro/debug.keystore}"
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug \
   -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=iDroid 15 Pro debug" >/dev/null 2>&1
 OUT="${APK_NAME:-idroid-15pro.apk}"

@@ -250,6 +250,21 @@ guest 自己的解析器（经典路径）来答——这正是 `kernel/resolv.c
 | `APP_LABEL` | `iDroid` | 桌面上的名字 |
 | `APK_NAME` | 自动 | 输出的 APK 文件名 |
 | `VERSION_NAME` / `VERSION_CODE` | 从 git 来 | 版本名与版本号 |
+| `KEYSTORE_FILE` | `scripts-15pro/debug.keystore` | 用哪个密钥签名 |
+
+### 签名
+
+包里带一把**固定的调试密钥**（`scripts-15pro/debug.keystore`，口令 `android`）。上游也是
+一把钥匙管所有构建（CI 里是仓库的 secret），这里把它放进仓库，原因一样：**新构建的包要
+能覆盖装上前一个**。
+
+Android 不允许签名不同的包互相覆盖。要是每台机器自己生成密钥，那么在电脑上编出来的包
+和手机上编出来的包签名不同，装不上——而卸载重装会把准备好的 20GB iOS 系统一起丢掉，
+正是这个 fork 要避免的事。
+
+这把密钥是公开的调试密钥，不是发布密钥：谁都能用同一个身份签一个包。对这种自己侧载的
+个人构建来说没有实际风险；真要换成自己的，把 `scripts-15pro/debug.keystore` 换成自己的
+即可（换完之后所有构建都得用新的那把）。
 
 ---
 

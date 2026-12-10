@@ -19,6 +19,7 @@
 *.so     binary
 *.apk    binary
 *.bundle binary
+*.keystore binary
 *.png    binary
 *.jpg    binary
 *.jar    binary
