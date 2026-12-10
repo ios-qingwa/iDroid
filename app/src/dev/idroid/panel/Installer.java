@@ -70,6 +70,12 @@ final class Installer {
         }
     }
 
+    /** Installs one IPA file: the settings' file picker hands one over. */
+    static void installFile(Context c, Uri u) {
+        if (u == null) return;
+        worker.execute(() -> install(c.getApplicationContext(), u));
+    }
+
     private static void install(Context c, Uri uri) {
         File inbox = new File(Kernel.home(c), "root/private/var/mobile/Media/iDroidInbox");
         String name = displayName(c, uri);

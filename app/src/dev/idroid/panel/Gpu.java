@@ -125,12 +125,14 @@ final class Gpu {
     /** What scripts/boot-gpu.sh gives ikernel, and why, is said there. */
     private static List<String> options(Context c) {
         List<String> o = new ArrayList<>();
-        // RB_DISABLE_GPU is not among them: SwiftUI's RenderBox draws with the GPU, whose
-        // shaders read the attachment they draw into, which metal2vulkan now does in place
-        // (gpu/patches/metal2vulkan.patch); what it draws is not black any more.
+        // RB_DISABLE_GPU is among them: SwiftUI's RenderBox on the GPU freezes the apps that
+        // use it on this phone (iOS's own Settings opens and hangs, and cannot be scrolled).
+        // The in-place attachment reads (gpu/patches/metal2vulkan.patch) are in the v0.3
+        // binaries, and the picture comes out right, but the freeze is there all the same.
         Collections.addAll(o, "--gpu", SOCKET, "--gpu-not", "cameracaptured",
                 "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
                 "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
+                "--guest-env", "RB_DISABLE_GPU=1",
                 "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
         // iOS draws as often as this screen refreshes at its fastest.

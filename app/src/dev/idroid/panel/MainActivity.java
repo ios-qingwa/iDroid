@@ -146,13 +146,18 @@ public final class MainActivity extends Activity {
      * The panel asks for the band at the bottom to be excluded from the system's gestures,
      * so it can tell iOS about the swipe (PanelView's Home swipe), which is the same
      * gesture as iOS's own Home.
+     *
+     * The band is as tall as the system's own gesture area, and a bit more: a swipe that
+     * starts a little above the system's bar is the system's still, and the one iOS gets
+     * has to start where the system's does (PanelView watches the same band).
      */
     private void excludeBottom() {
         if (android.os.Build.VERSION.SDK_INT < 29 || panel == null) return;
         android.view.View decor = getWindow().getDecorView();
         final int height = decor.getHeight();
         if (height <= 0) return;
-        android.graphics.Rect r = new android.graphics.Rect(0, height - 72, decor.getWidth(), height);
+        final int band = Math.round(72 * getResources().getDisplayMetrics().density);
+        android.graphics.Rect r = new android.graphics.Rect(0, height - band, decor.getWidth(), height);
         decor.setSystemGestureExclusionRects(java.util.Collections.singletonList(r));
     }
 
@@ -188,5 +193,6 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (panel != null) panel.refit();  // the settings may have changed how the picture goes
+        excludeBottom();
     }
 }

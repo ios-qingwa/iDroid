@@ -493,13 +493,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     // to iOS as the edge swipe iOS knows, a finger coming in over the rim at the bottom
     // and moving up.
     /** How close to the bottom a touch must start for the panel to watch it. */
-    private static final int HOME_EDGE_PX = 72;
+    private static final int HOME_EDGE_DP = 72;
     /** How far up the finger must go for the swipe to be the Home one. */
-    private static final int HOME_TRAVEL_PX = 220;
+    private static final int HOME_TRAVEL_DP = 60;
     /** How long the swipe may take. */
     private static final long HOME_TIME_MS = 600;
     /** How far to the side a finger may wander and still be the Home swipe. */
-    private static final int HOME_SLOP_PX = 80;
+    private static final int HOME_SLOP_DP = 24;
 
     private boolean homeDown;         // a finger is down at the bottom, watched
     private float homeX, homeY;        // where it is
@@ -526,7 +526,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             case MotionEvent.ACTION_MOVE: {
                 if (!homeDown) return false;
                 float y = e.getY();
-                if (y < homeY - HOME_TRAVEL_PX && Math.abs(e.getX() - homeX) < HOME_SLOP_PX) {
+                if (y < homeY - dp(HOME_TRAVEL_DP) && Math.abs(e.getX() - homeX) < dp(HOME_SLOP_DP)) {
                     // The Home swipe: iOS gets it as a finger coming in over the bottom
                     // rim and moving up, which is how it tells a Home swipe from any
                     // other touch.
@@ -552,7 +552,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** How far up from the bottom a touch may start and still be a Home swipe. */
     private int bottomEdge() {
-        return Math.max(0, getHeight() - HOME_EDGE_PX);
+        return Math.max(0, getHeight() - dp(HOME_EDGE_DP));
+    }
+
+    /** A measure in this screen's pixels. */
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
     /** Hands the Home swipe to iOS: a finger at the bottom rim, moving up. */

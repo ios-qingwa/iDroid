@@ -140,6 +140,9 @@
     <string name="display_fill">Fill the screen (edges cut)</string>
     <string name="display_stretch">Stretch to fill</string>
     <string name="display_fit">Fit in the middle (bars)</string>
+    <string name="settings_install_ipa">Install an IPA file</string>
+    <string name="settings_install_ipa_detail">An app file to install in iOS</string>
+    <string name="ipa_no_picker">No file picker on this device.</string>
     <string name="feedback_template">**What happened**\n\n\n**What you did before it**\n\n\n**What you expected**\n\n\n**Logs**: in iDroid\'s Settings, Share logs; attach the ZIP file here (drag it in).\n\n**Device** (filled in by iDroid %1$s)\n\n%2$s</string>
     <string name="about_body">iDroid runs the system of an iPhone, iOS, inside an Android app, directly on this device\'s processor.</string>
     <string name="about_site">Website</string>

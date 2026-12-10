@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -33,6 +34,8 @@ import java.io.InputStream;
  */
 public final class SettingsActivity extends Activity {
     private enum Page { MAIN, ABOUT, LICENSES, TEXT }
+
+    private static final int PICK_IPA = 1;
 
     private static final int WHITE = 0xFFF5F5F7, GREY = 0xFF8E8E93, GREEN = 0xFF3DDC84, RED = 0xFFFF453A,
             CARD = 0xFF1C1C1E, LINE = 0xFF38383A;
@@ -142,6 +145,7 @@ public final class SettingsActivity extends Activity {
         if (checking) updateDetail.setText(R.string.update_checking);
         g = group(null);
         fitDetail = row(g, getString(R.string.settings_display), fitLabel(), v -> cycleFit());
+        row(g, getString(R.string.settings_install_ipa), getString(R.string.settings_install_ipa_detail), v -> pickIpa());
         g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
@@ -149,6 +153,27 @@ public final class SettingsActivity extends Activity {
         g = group(null);
         row(g, getString(R.string.settings_about), null, v -> go(Page.ABOUT));
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
+    }
+
+    /** The file picker: an IPA file to put into iOS (Installer). */
+    private void pickIpa() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/octet-stream", "application/zip",
+                "application/x-ios-app", "application/x-ios-ipa", "application/vnd.iphone"});
+        try {
+            startActivityForResult(i, PICK_IPA);
+        } catch (android.content.ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, R.string.ipa_no_picker, android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_IPA || resultCode != RESULT_OK || data == null) return;
+        Installer.installFile(this, data.getData());
     }
 
     /** How the picture iOS draws is put on the screen, as it is now. */

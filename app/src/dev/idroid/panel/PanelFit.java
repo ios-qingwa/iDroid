@@ -24,13 +24,13 @@ final class PanelFit {
     private static final String PREFS = "panel";
     private static final String KEY = "fit";
 
-    /** The choice kept: FILL where there is none. */
+    /** The choice kept: STRETCH where there is none. */
     static int get(Context c) {
         try {
-            int mode = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY, FILL);
-            return mode == FIT || mode == STRETCH ? mode : FILL;
+            int mode = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY, STRETCH);
+            return mode == FIT || mode == FILL ? mode : STRETCH;
         } catch (RuntimeException e) {
-            return FILL;
+            return STRETCH;
         }
     }
 
