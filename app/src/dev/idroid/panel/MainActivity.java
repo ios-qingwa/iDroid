@@ -136,6 +136,23 @@ public final class MainActivity extends Activity {
             c.hide(WindowInsets.Type.systemBars());
             c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         }
+        excludeBottom();
+    }
+
+    /**
+     * The bottom of the screen, where the swipe up lives, is the system's to take: its
+     * gesture navigation claims that swipe for its own Home, and the panel never sees it.
+     * The panel asks for the band at the bottom to be excluded from the system's gestures,
+     * so it can tell iOS about the swipe (PanelView's Home swipe), which is the same
+     * gesture as iOS's own Home.
+     */
+    private void excludeBottom() {
+        if (android.os.Build.VERSION.SDK_INT < 29 || panel == null) return;
+        android.view.View decor = getWindow().getDecorView();
+        final int height = decor.getHeight();
+        if (height <= 0) return;
+        android.graphics.Rect r = new android.graphics.Rect(0, height - 72, decor.getWidth(), height);
+        decor.setSystemGestureExclusionRects(java.util.Collections.singletonList(r));
     }
 
     @Override

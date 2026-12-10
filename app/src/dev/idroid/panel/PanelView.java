@@ -466,6 +466,93 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
+    // ---- the swipe up from the bottom edge: iOS's Home ----
+    //
+    // Android's gesture navigation claims the swipe up from the bottom of the screen for
+    // its own Home, so the panel never sees it: iOS's Home, which is the same swipe, is
+    // lost. The panel asks for the bottom of the screen to be excluded from the system's
+    // gestures (MainActivity.excludeBottom), and watches for the swipe here: it hands it
+    // to iOS as the edge swipe iOS knows, a finger coming in over the rim at the bottom
+    // and moving up.
+    /** How close to the bottom a touch must start for the panel to watch it. */
+    private static final int HOME_EDGE_PX = 72;
+    /** How far up the finger must go for the swipe to be the Home one. */
+    private static final int HOME_TRAVEL_PX = 220;
+    /** How long the swipe may take. */
+    private static final long HOME_TIME_MS = 600;
+    /** How far to the side a finger may wander and still be the Home swipe. */
+    private static final int HOME_SLOP_PX = 80;
+
+    private boolean homeDown;         // a finger is down at the bottom, watched
+    private float homeX, homeY;        // where it is
+    private long homeAt;               // when it went down
+    private int homeFinger = -1;       // the slot it holds
+
+    /**
+     * Watches for the swipe up from the bottom edge. Returns true when the panel has
+     * taken the event (the swipe is its own and is not a touch for iOS yet).
+     */
+    private boolean homeSwipe(int action, MotionEvent e) {
+        switch (action) {
+            case MotionEvent.ACTION_DOWN: {
+                if (!showsIos()) return false;
+                float y = e.getY();
+                if (y < bottomEdge()) return false;
+                homeDown = true;
+                homeX = e.getX();
+                homeY = y;
+                homeAt = SystemClock.uptimeMillis();
+                homeFinger = fingerOf(SYNTHETIC, true);
+                return homeFinger >= 0;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (!homeDown) return false;
+                float y = e.getY();
+                if (y < homeY - HOME_TRAVEL_PX && Math.abs(e.getX() - homeX) < HOME_SLOP_PX) {
+                    // The Home swipe: iOS gets it as a finger coming in over the bottom
+                    // rim and moving up, which is how it tells a Home swipe from any
+                    // other touch.
+                    homeSwipeToIos(e.getX(), y);
+                    homeDown = false;
+                    return true;
+                }
+                // It left the bottom band without becoming a Home swipe: it is a touch
+                // of its own after all.
+                homeDown = false;
+                return false;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (!homeDown) return false;
+                homeDown = false;
+                return false;
+            }
+            default:
+                return false;
+        }
+    }
+
+    /** How far up from the bottom a touch may start and still be a Home swipe. */
+    private int bottomEdge() {
+        return Math.max(0, getHeight() - HOME_EDGE_PX);
+    }
+
+    /** Hands the Home swipe to iOS: a finger at the bottom rim, moving up. */
+    private void homeSwipeToIos(float x, float y) {
+        if (homeFinger < 0) return;
+        int f = homeFinger;
+        homeFinger = -1;
+        // The finger comes in over the bottom rim: at the very bottom of the panel.
+        send(0, f, PanelLink.DOWN, x, 1.0f);
+        int steps = 8;
+        for (int i = 1; i <= steps; ++i) {
+            float t = (float) i / steps;
+            send(SystemClock.uptimeMillis() * 1000L, f, PanelLink.MOVE, x, 1.0f - t * 0.25f);
+        }
+        send(SystemClock.uptimeMillis() * 1000L, f, PanelLink.UP, x, 0.75f);
+        pointerOfFinger[f] = -1;
+    }
+
     /** The back swipe holds its slot still (a lost link frees every slot). */
     private boolean backHeld() {
         if (backFinger >= 0 && pointerOfFinger[backFinger] != SYNTHETIC) backFinger = -1;
@@ -482,6 +569,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     public boolean onTouchEvent(MotionEvent e) {
         if (link == null) return false;
         int action = e.getActionMasked();
+        // The swipe up from the bottom edge: iOS's way Home. Android's own gesture
+        // navigation takes the same swipe for its own Home, so the panel watches for it
+        // here and hands it to iOS as the edge swipe it is.
+        if (homeSwipe(action, e)) return true;
         synchronized (lock) {
             if (splashStart != 0) {  // the animation covers the panel: iOS gets no touch it cannot show
                 if (up(SystemClock.uptimeMillis()) && splashFade == 0 && action == MotionEvent.ACTION_DOWN) {
