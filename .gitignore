@@ -2,3 +2,7 @@
 /build/
 __pycache__/
 .DS_Store
+
+# The upstream package the 15 Pro build takes the GPU path, the speaker's driver and
+# the IPA installer from. It is fetched, not kept here: scripts-15pro/fetch-upstream.sh.
+/upstream/
