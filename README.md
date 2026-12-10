@@ -124,14 +124,41 @@ Mac 上打的包。所以本 fork 直接取官方包里的那一份，不用 Mac
 两条路都在：守护进程答 Network.framework 的查询，`resolv.conf` 兜住经典路径。
 守护进程万一起不来，解析器还有服务器可问。
 
+### 1b. iOS 的「设置」打开后划不动：configd 在等一个 300 秒的超时
+
+iOS 的「设置」App 打开时会调 `SCNetworkInterfaceCopyAll`，它等 configd 的
+`State:/Plugin/InterfaceNamer` 这个键变成 `*QUIET*`/`*COMPLETE*`/`*TIMEOUT*`。
+configd 的 InterfaceNamer 开机一秒后就写下 `*QUIET*`，然后因为**注册表里没有
+`IONetworkStack`** 而卡住：它要一直等到自己的栈超时（`WaitStackTimeout`，默认
+**300 秒**）才发布那个键。
+
+于是「设置」的主线程停在 `SCDynamicStoreNotifyWait` 里（线程转储见上游 issue
+#123），SpringBoard 和 backboardd 也被同一个 RPC 拖住，**触摸不再派发**：画面还
+在，列表却划不动，点哪一行都没反应——上游 issue #145 描述的就是这个。
+
+**修复**：内核开机时像 XNU 那样发布 `IONetworkStack`（挂在 `IOResources` 下，用户
+客户端 `IONetworkStackUserClient`）。有它、又没有 `IONetworkInterface` 要命名，
+InterfaceNamer 立刻发布那个键。这是上游的 `af44377`（PR #131），**v0.3 里没有**
+（本 fork 停在 `bbae61e`），这里 cherry-pick 了过来。效果：设置开机后约 15 秒就能
+打开，不用等 5 分钟。
+
+改动只有 `kernel/iokit.cpp` 的 36 行，内核是用 NDK 编的，所以本 fork 自己就带上了。
+
 ### 2. 底部小白条：接管 home 手势
 
 Android 的手势导航把「从底边上滑」判给自己的 Home，系统手势优先，App 收不到这个触摸，所以 iOS 的 Home（iOS 里同样是底边上滑）永远触发不了。上游 `MainActivity.java` 只注册了 **back** 手势（把左边缘右滑转成 iOS 的导航栈返回），没有处理 home。
 
 **本 fork 的修复**：
 
-- `MainActivity.excludeBottom()` —— 用 `setSystemGestureExclusionRects` 把屏幕底部一条 **72dp** 宽的带子从系统手势中排除，让 App 先收到触摸（原来只有 72 **像素**，在 1440×3200 的屏上只有 19dp，盖不住小米的手势条）
-- `PanelView.homeSwipe()` —— 识别底边上滑（起始在底部 72dp 内、上滑超过 60dp、横向偏移不超过 24dp），合成 iOS 的边缘手势交给 iOS：手指从底边进入再向上移动，这正是 iOS 区分「Home 上滑」和其它触摸的方式
+- `MainActivity.excludeBottom()` —— 用 `setSystemGestureExclusionRects` 把屏幕底部一条带子从系统手势中排除，让 App 先收到触摸。带子高度按**系统自己的手势区**来（`WindowInsets.Type.systemGestures()`，取不到就用 24dp，上限 72dp），并且在真正接收触摸的那个 View（`PanelView`）上也设一次
+- `PanelView.watchHome()` —— 识别底边上滑（起始在底部 24dp 内、上滑超过 60dp、横向偏移不超过 24dp），合成 iOS 的边缘手势交给 iOS：手指从底边进入再向上移动，这正是 iOS 区分「Home 上滑」和其它触摸的方式
+
+**这一版改掉的一个真 bug**：合成手势以前把**面板的 0..1 比例**当成了**屏幕像素**传下去（`send()` 要的是像素），所以那个「从底边上滑」到了 iOS 那里变成**屏幕顶部的一次点按**（y≈0.0003）。现在归一化和像素分开了（`sendAt()`）。
+
+另外两处：
+
+- 底部的触摸**不再被吞掉**：以前起点落在底部带子里的触摸，DOWN 被面板吃掉、后面又不送给 iOS，iOS 那边等于什么都没发生。现在它照常送给 iOS，只有确认是上滑手势时才先把它取消（免得变成滚动）再交合成手势
+- **系统抢走手势时也有兜底**：Android 把手势判给自己的 Home 时，触摸会以 CANCEL 收尾；这时 iOS 同样会收到 Home 手势
 
 **如果仍然不行**：Android 的手势排除有系统上限（底部区域不可完全排除）。改用三键导航（开发者选项 → 导航模式），底部没有手势条，iOS 就能收到完整的上滑。
 
@@ -159,6 +186,7 @@ iOS 画在自己屏幕的形状上（1170×2532，iPhone 14 的面板），手�
 
 - **画面填充方式** —— 上面那三种
 - **安装 IPA 文件** —— 选一个 `.ipa` 装进 iOS（上游只支持从文件管理器分享过来）
+- **安装应用** —— 选一个文件夹，里面所有 `.ipa` 都列出来，点一下就装（下面 2d 节说的「一键安装」）
 - **SwiftUI 用 GPU 绘制** —— 实验开关，默认关（见下面第 3 节）
 - **重启 iOS** —— 结束当前系统；回到面板时按现在的设置重新启动（改了上面这些都要重启才生效）
 
@@ -179,6 +207,8 @@ iOS 27 的 LaunchServices 只给 `installd` 注册 App，而 `installd` 会检�
 **关于「一键安装巨魔」（TrollStore）**：**在这个 iOS 上做不到**。TrollStore 靠的是 CoreTrust 那个签名校验的漏洞（CVE-2022-26766），只存在于 iOS 15.0–16.6.1 和 17.0；这里的固件是 **iOS 27.2.1**，漏洞早补上了。同理 App Store 下载的 App 也装不了——那是 FairPlay 加密，不是签名问题。
 
 能装的是**自己构建的、未加密的 IPA**：Xcode 里 Build 时把 Signing 选成 "Sign to Run Locally"（ad-hoc 签名），然后在设置里点「安装 IPA 文件」选它。
+
+**本 fork 给的替代**：设置里新增「**安装应用**」页——选一个文件夹（比如「下载」），里面所有 `.ipa` 会列出来，**点一下就装进 iOS**，不用每次都走文件选择器。同一页把巨魔为什么不行、什么样的包能装写在明面上。
 
 
 ### 3. 卡顿：先确认 GPU 渲染有没有启动
