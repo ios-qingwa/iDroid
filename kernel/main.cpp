@@ -17,6 +17,7 @@
 #include "loader.h"
 #include "log.h"
 #include "path.h"
+#include "resolv.h"
 #include "signals.h"
 #include "threads.h"
 #include "ipc.h"
@@ -138,6 +139,7 @@ int main(int argc, char** argv) {
   log_init();
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
+  net::write_resolv_conf();  // the guest's resolver needs a server to ask
   {
     // A boot starts with no POSIX shared memory objects.
     const char* cmd = path::shm_dir();
