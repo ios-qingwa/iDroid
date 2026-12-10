@@ -13,7 +13,7 @@
 本仓库遵循上游的 GPL-3.0 许可。
 
 **本仓库是上游的 fork**：上游的完整 git 历史都在，基线是上游的 `main`
-（`79278cf`）。本 fork 在它之上加了九个 commit。
+（`bbae61e`，v0.3 之后的一个 commit）。本 fork 在它之上加了十一个 commit。
 
 ---
 
@@ -23,7 +23,7 @@
 git clone <this repo>
 cd idroid-15pro
 
-# 1. 上游 v0.2 的官方 APK（提供 GPU 硬渲染组件和扬声器驱动）
+# 1. 上游 v0.3 的官方 APK（提供 GPU 硬渲染组件、扬声器驱动、iOS 侧的守护进程）
 sh scripts-15pro/fetch-upstream.sh
 
 # 2. 构建（不需要 Mac）
@@ -36,7 +36,7 @@ sh scripts-15pro/install.sh
 sh scripts-15pro/diagnose.sh
 ```
 
-`fetch-upstream.sh` 从上游的 release 下载 v0.2 的包并核对它的 SHA-256。GitHub 直连
+`fetch-upstream.sh` 从上游的 release 下载 v0.3 的包并核对它的 SHA-256。GitHub 直连
 不通时给它一个镜像：
 
 ```sh
@@ -97,7 +97,7 @@ sh scripts-15pro/share-root.sh restore   # 装好之后挪回来
 
 ## 三个问题的详情
 
-### 1. 联网：上游的网络栈，和本 fork 补的解析器
+### 1. 联网：上游的网络栈（v0.3 起不用 Mac 也能全用）
 
 上游 `kernel/bsd_net.cpp` 把 guest 的 socket 调用桥到宿主 Android 的 socket：
 `socket` / `connect` / `connectx` / `bind` / `listen` / `accept` / `sendto` /
@@ -109,7 +109,10 @@ DNS 上游的做法是给 guest 一个系统调用 `net.idroid.resolve4`，**iOS
 手机的 Private DNS 也算数）。那个守护进程是 iOS 目标的可执行文件
 （`scripts/build-dns.sh` 用 `xcrun -sdk iphoneos clang`），**没有 Mac 编不出来**。
 
-于是这个 fork 补上另一条路：**把手机自己的 DNS 服务器写进 guest 的
+**但官方 v0.3 的包里已经带了这个守护进程**（`assets/daemons/idroid-dns`）——上游是在
+Mac 上打的包。所以本 fork 直接取官方包里的那一份，不用 Mac 也拿到了上游的完整 DNS 路径。
+
+另外这个 fork 还留着一条退路：**把手机自己的 DNS 服务器写进 guest 的
 `/etc/resolv.conf`**（`kernel/resolv.cpp`）。guest 自己的解析器（mDNSResponder，
 经典路径）就有了服务器可问，而那些查询走的是上游桥接过去的 socket。
 
@@ -118,8 +121,8 @@ DNS 上游的做法是给 guest 一个系统调用 `net.idroid.resolve4`，**iOS
 - 写在 `/private/etc/resolv.conf`：固件里 `/etc` 是它的软链。
 - 固件自己那份 resolv.conf 在就不动它。
 
-这样，不用 Mac 的构建里 **socket 和 DNS 都通**；有 Mac 的话，上游那个守护进程还能
-额外覆盖 Network.framework 的查询（IPv4）。
+两条路都在：守护进程答 Network.framework 的查询，`resolv.conf` 兜住经典路径。
+守护进程万一起不来，解析器还有服务器可问。
 
 ### 2. 底部小白条：接管 home 手势
 
@@ -149,7 +152,12 @@ sh scripts-15pro/diagnose.sh
 
 **如果确认是 CPU 渲染**，两条路：
 
-1. **给 metal2vulkan 打补丁**，让它接受 Adreno 830 的驱动。补丁的位置在 `gpu/patches/`，上游的 `scripts/gpu-sources.sh` 会把上游源码拉下来并打上这些补丁；改完用 `scripts/gpu-sources.sh save` 存回去。**这一步需要 Rust nightly 和 iOS SDK，只能在 Mac 上做**（bundle 要用 iOS SDK 编译）。上游最近给 metal2vulkan 补了一大块 Adreno 的原地读修复（`gpu/patches/metal2vulkan.patch`、`docs/gpu/in-place-attachment-reads.md`），一并打上。
+1. **用上游修好的 GPU 组件**——v0.3 已经带上了：上游为 Adreno 修了几处（`51a400f`：
+   Safari 的 WebKit 在 Adreno 上的 XR10 管线、IOSurface 对齐、MACH_PORT_DEAD；`f0847dc`：
+   原地读 framebuffer 时数据被弄坏）。这个 fork 用的就是官方 v0.3 包里的
+   `libreims_vgpu.so` / `libreims_vgpu_compile.so` / `libgpuhost.so`，所以这些修复
+   **已经在里面了**。要再往前，就得自己在 Mac 上重建（`scripts/gpu-sources.sh` 会拉
+   源码并打上 `gpu/patches/` 里的补丁；**需要 Rust nightly 和 iOS SDK**）。
 2. **临时缓解**：在 App 数据目录放一个 `no-gpu` 文件（强制 CPU 渲染），并用 `files/ikernel.args` 里的 `--refresh 30` 降低刷新压力。
 
 ---
@@ -162,7 +170,7 @@ app/src/           App 的 Java 代码。PanelView.java / MainActivity.java 有�
 device/15pro.env   小米 15 Pro 的设备档案：硬件事实、已知问题、诊断提示
 scripts-15pro/     构建、安装、诊断脚本（不依赖 Mac），以及保住 iOS 系统文件的脚本
 patches/           相对上游的补丁导出
-upstream/          官方 v0.2 APK 放这里（构建时取它的 GPU 组件）。不在版本控制里，
+upstream/          官方 v0.3 APK 放这里（构建时取它的 GPU 组件、扬声器驱动、iOS 侧的守护进程）。不在版本控制里，
                    由 scripts-15pro/fetch-upstream.sh 下载
 ```
 
@@ -196,27 +204,21 @@ DNS 守护进程）和 Go（固件准备 `tools/fwprep`）。本脚本改为：
 | `classes.dex`（App 的 Java） | 本仓库源码，JDK 编译 |
 | `libidroidpanel.so` / `libidroidrelay.so` | 本仓库源码，NDK 编译 |
 | `libfwprep.so`（固件准备） | **有 Go 就本机交叉编译**（含 cgo 的 LZFSE），没有就取官方包里的 |
-| `libgpuhost.so` / `libreims_vgpu*.so` | 官方 v0.2 包（GPU 硬渲染，重建需要 Rust + iOS SDK） |
-| `assets/gpu/reims-graphics.bundle/` | 官方 v0.2 包（Metal bundle，重建需要 iOS SDK） |
-| `assets/audio/iDroidAudio.driver/` | 官方 v0.2 包（扬声器驱动，需要 Xcode） |
-| `assets/daemons/idroid-installd` | 官方 v0.2 包（IPA 安装器，需要 Xcode） |
-| `assets/daemons/idroid-dns` | **没有**：要 iOS SDK。DNS 靠 `kernel/resolv.cpp` |
+| `libgpuhost.so` / `libreims_vgpu*.so` | 官方 v0.3 包（GPU 硬渲染，重建需要 Rust + iOS SDK） |
+| `assets/gpu/reims-graphics.bundle/` | 官方 v0.3 包（Metal bundle，重建需要 iOS SDK） |
+| `assets/audio/iDroidAudio.driver/` | 官方 v0.3 包（扬声器驱动，需要 Xcode） |
+| `assets/daemons/idroid-installd` | 官方 v0.3 包（IPA 安装器，需要 Xcode） |
+| `assets/daemons/idroid-dns` | 官方 v0.3 包（DNS 桥，需要 Xcode） |
+| `assets/NOTICES.txt` | 官方 v0.3 包（`libfwprep.so` 的依赖许可） |
 
-上游 v0.2 之后的 `guest/installer/`、`guest/audio/` 没有改动，所以复用官方包的 IPA
-安装器和扬声器驱动是安全的。
+官方 v0.3 的包正是在 Mac 上打的，所以 iOS 侧那些程序（扬声器驱动、两个守护进程）都在里面
+——不用 Mac 的构建直接取用，和官方版一样。
 
-**`gpu/` 有一点不同，要说清楚**：v0.2 之后上游只改了两样东西——`gpu/README.md` 和
-`gpu/patches/metal2vulkan.patch`（`+467` 行，Adreno 的原地读修复）。也就是说
-**不用 Mac 的构建拿到的 metal2vulkan 就是 v0.2 那版，没有这些 Adreno 修复**。对
-Adreno 830 来说这是实打实的差别：`f0847dc` 修的正是「原地读 framebuffer 时数据被
-弄坏」，那类崩溃在 Adreno 上出现过。想要修复版，只能在 Mac 上重建 bundle（见下文
-第 3 节）。
-
-**没有 Go 时的差别**：官方 v0.2 的 `libfwprep.so` 少一个「从本地 IPSW 文件安装」的功能
-（`-local-ipsw` 参数是 v0.2 之后才有的）。从网络下载并安装固件的流程不受影响。
-
-**没有 idroid-dns 时的差别**：Network.framework 的地址查询没有专门的守护进程来答，
-guest 自己的解析器（经典路径）来答——这正是 `kernel/resolv.cpp` 写 resolv.conf 的原因。
+**GPU 那部分要说明白**：v0.3 改了 `libreims_vgpu.so`、`libreims_vgpu_compile.so` 和
+`libgpuhost.so`（都是 Rust 那一侧），Metal bundle 本身没变。也就是说 **v0.3 的 GPU 组件
+带上了上游的 Adreno 修复**（`51a400f`：Safari 的 WebKit 在 Adreno 上的 XR10 管线、
+IOSurface 对齐、MACH_PORT_DEAD；以及 `f0847dc` 的原地读修复），这正是小米 15 Pro 的
+Adreno 830 需要的。之前这个 fork 用的是 v0.2 的包，拿不到这些修复。
 
 需要的环境：
 
@@ -262,15 +264,16 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 在 Windows 11 + Android SDK（build-tools 36.0.0 / platform 36 / NDK 28.2.13676358）
 + JDK 17 + CMake 4.5.1 + Ninja 1.13.2 + Python 3.12 上验证过：
 
-- ✅ 内核编译通过（arm64 静态可执行文件，9.4 MB），含上游的网络栈
-  （`kernel/bsd_net.cpp`）和本 fork 的解析器（`kernel/resolv.cpp`）
-- ✅ App 的 Java 编译通过，APK 构建成功（16,975,851 字节）
+- ✅ 内核编译通过（arm64 静态可执行文件，9.7 MB），含上游的网络栈
+  （`kernel/bsd_net.cpp`）、上游新加的电池支持（`kernel/battery.cpp`）和本 fork 的
+  解析器（`kernel/resolv.cpp`）
+- ✅ App 的 Java 编译通过，APK 构建成功（17,123,442 字节）
 - ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`）
-- ✅ APK 内容核对：GPU 硬渲染组件、扬声器驱动、IPA 安装器、固件准备工具
-  共 11 项与官方 v0.2 包**逐字节一致**；`classes.dex`、`resources.arsc`、
-  `AndroidManifest.xml` 三个本机构建的部分确实不同
+- ✅ APK 内容核对：GPU 硬渲染组件、扬声器驱动、两个 iOS 侧守护进程、固件准备工具、
+  依赖许可共 13 项与官方 v0.3 包**逐字节一致**；`classes.dex`、`AndroidManifest.xml`
+  和三个本机构建的 `.so` 确实不同
 - ✅ 内核二进制里确实带着本 fork 的解析器（`net.dns1`…`net.dns4`、`resolv.conf`
-  字符串在内；官方 v0.2 的内核里没有）
+  字符串在内；官方 v0.3 的内核里没有）和上游的电池支持（`battery-socket`）
 - ✅ 包名、端口、socket 名与上游一致（`dev.idroid.panel` / 面板 27042 / 音频 27043 /
   `@dev.idroid.panel.gpu`），构建脚本不再改写源码
 - ✅ 从全新的 clone 构建通过：`git clone` → `fetch-upstream.sh` → `build-apk.sh`

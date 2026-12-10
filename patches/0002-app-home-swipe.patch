@@ -1,8 +1,8 @@
 diff --git a/app/src/dev/idroid/panel/MainActivity.java b/app/src/dev/idroid/panel/MainActivity.java
-index 22e7b06..793d8d0 100644
+index 9a525df..4ff13ca 100644
 --- a/app/src/dev/idroid/panel/MainActivity.java
 +++ b/app/src/dev/idroid/panel/MainActivity.java
-@@ -136,6 +136,23 @@ public final class MainActivity extends Activity {
+@@ -137,6 +137,23 @@ public final class MainActivity extends Activity {
              c.hide(WindowInsets.Type.systemBars());
              c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
          }

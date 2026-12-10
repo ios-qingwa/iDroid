@@ -17,17 +17,17 @@
 set -e
 cd "$(dirname "$0")/.."
 
-VERSION="${UPSTREAM_VERSION:-v0.2}"
+VERSION="${UPSTREAM_VERSION:-v0.3}"
 NAME="iDroid-${VERSION}.apk"
 URL="https://github.com/tiann/iDroid/releases/download/${VERSION}/${NAME}"
-SHA256="87fd164c9dcd04672d8dcc081437bb1da2a4887e4f30f7d627d8a1bcc45de44d"
 OUT="upstream/${NAME}"
 MIRROR="${GITHUB_MIRROR:-}"
 
-# The hash of the release v0.2's package. Any other version has its own; look it up
-# in that release's page and put it here.
+# The hash of each release's package. A version that is not here has to be added
+# with the hash from its release page.
 case "$VERSION" in
-  v0.2) ;;
+  v0.3) SHA256="e8e0abcc40bfe0822dad0cde993fae8ec86a0676eb906d167b61eb92451100e8" ;;
+  v0.2) SHA256="87fd164c9dcd04672d8dcc081437bb1da2a4887e4f30f7d627d8a1bcc45de44d" ;;
   *) echo "fetch-upstream.sh: no known SHA-256 for $VERSION; add it to this script"; exit 1 ;;
 esac
 

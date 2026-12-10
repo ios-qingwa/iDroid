@@ -67,13 +67,9 @@ jobs:
           cmake --version
           ninja --version
 
-      - name: The upstream package (the GPU path, the speaker's driver, the IPA installer)
+      - name: The upstream package (the GPU path, the speaker's driver, the guest's daemons)
         run: |
-          mkdir -p upstream
-          cd upstream
-          curl -L --fail -o iDroid-v0.2.apk \
-            https://github.com/tiann/iDroid/releases/download/v0.2/iDroid-v0.2.apk
-          echo "87fd164c9dcd04672d8dcc081437bb1da2a4887e4f30f7d627d8a1bcc45de44d  iDroid-v0.2.apk" | sha256sum -c
+          sh scripts-15pro/fetch-upstream.sh
 
       - name: Signing key
         # The repository's own debug key (scripts-15pro/debug.keystore), so a build

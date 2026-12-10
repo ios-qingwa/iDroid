@@ -3,19 +3,20 @@
 #
 # Builds the 15 Pro APK without a Mac.
 #
-# Upstream's scripts/build-apk.sh needs Xcode (the speaker's driver and the IPA installer's
-# daemon run inside iOS) and Go (the firmware's preparation, tools/fwprep). Here:
+# Upstream's scripts/build-apk.sh needs Xcode (the guest's daemons and the speaker's
+# driver run inside iOS) and Go (the firmware's preparation, tools/fwprep). Here:
 #
 #   built here           the kernel (kernel/), the app's Java code (app/src/), the app's
 #                        native pieces (app/jni/display.c, tools/display-relay.c) and,
 #                        when Go is around, the firmware's preparation (tools/fwprep)
 #   taken from upstream  the GPU path (libgpuhost.so, libreims_vgpu.so,
 #                        libreims_vgpu_compile.so, assets/gpu/reims-graphics.bundle), the
-#                        speaker's driver, the IPA installer's daemon and, when Go is
-#                        missing, the firmware's preparation
+#                        speaker's driver, the guest's daemons (the IPA installer's and
+#                        the DNS bridge) and, when Go is missing, the firmware's
+#                        preparation
 #
-# The upstream package is the release v0.2, whose GPU path is the same as the current
-# upstream's (gpu/ did not change after v0.2).
+# The upstream package is the release v0.3, the one this tree is based on: the GPU
+# path, the speaker's driver and the guest's daemons in it are the current ones.
 set -e
 cd "$(dirname "$0")/.."
 WS="$(pwd)"
@@ -28,7 +29,7 @@ JAR="$SDK/platforms/android-36/android.jar"
 NDK="${ANDROID_NDK:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
 export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK" ANDROID_NDK="$NDK"
 O="build/apk"
-UPSTREAM_APK="${UPSTREAM_APK:-$WS/upstream/iDroid-v0.2.apk}"
+UPSTREAM_APK="${UPSTREAM_APK:-$WS/upstream/iDroid-v0.3.apk}"
 UPSTREAM_DIR="$WS/upstream"
 
 [ -f "$JAR" ] || { echo "build-apk.sh: no android.jar at $JAR"; exit 1; }
@@ -36,7 +37,7 @@ UPSTREAM_DIR="$WS/upstream"
 [ -f "$UPSTREAM_APK" ] || {
   echo "build-apk.sh: no upstream APK at $UPSTREAM_APK"
   echo "  Get it:  sh scripts-15pro/fetch-upstream.sh"
-  echo "  (the release v0.2's package, checked against its SHA-256)"
+  echo "  (the release v0.3's package, checked against its SHA-256)"
   exit 1
 }
 
@@ -123,7 +124,7 @@ if command -v go >/dev/null 2>&1; then
   fi
 else
   echo "build-apk.sh: no Go: the firmware's preparation is the upstream one"
-  echo "  (installing from a local IPSW file needs the newer one: install Go and build again)"
+  echo "  (the upstream v0.3's one installs from a local IPSW file too)"
 fi
 
 # ---- the parts taken from the upstream package ----------------------------------------
@@ -140,20 +141,23 @@ mkdir -p "$O/assets/gpu" "$O/assets/audio" "$O/assets/daemons"
 cp -R "$U/assets/gpu/reims-graphics.bundle" "$O/assets/gpu/"
 cp -R "$U/assets/audio/iDroidAudio.driver" "$O/assets/audio/"
 # The guest's daemons. The app puts what is in assets/daemons into the root's
-# /usr/libexec (GuestFiles.java). The installer comes from the upstream package (it has
-# not changed since v0.2); the DNS bridge is built with the iOS SDK (scripts/build-dns.sh
-# needs a Mac), so it is not here. Without it the guest's own resolver does the name
-# lookups, over the servers kernel/resolv.cpp writes into its /etc/resolv.conf.
-cp "$U/assets/installer/idroid-installd" "$O/assets/daemons/"
+# /usr/libexec (GuestFiles.java): the IPA installer's daemon and the DNS bridge.
+# Both are built with the iOS SDK (scripts/build-dns.sh and scripts/build-installer.sh
+# need a Mac), so they come from the upstream package.
+cp "$U/assets/daemons/idroid-installd" "$O/assets/daemons/"
+cp "$U/assets/daemons/idroid-dns" "$O/assets/daemons/"
 if [ "$FWPREP" = upstream ]; then
   cp "$U/lib/arm64-v8a/libfwprep.so" "$O/lib/arm64-v8a/"
+  # the licenses of what it links, for the settings' license page (SettingsActivity)
+  if [ -f "$U/assets/NOTICES.txt" ]; then
+    cp "$U/assets/NOTICES.txt" "$O/assets/"
+  fi
 fi
 (cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
   lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu assets/audio assets/daemons)
-if [ "$FWPREP" = built ]; then
-  (cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libfwprep.so assets/NOTICES.txt)
-else
-  (cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libfwprep.so)
+(cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libfwprep.so)
+if [ -f "$O/assets/NOTICES.txt" ]; then
+  (cd "$O" && $ZIP "base.apk" assets/NOTICES.txt)
 fi
 
 mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
