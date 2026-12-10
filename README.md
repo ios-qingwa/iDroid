@@ -225,6 +225,28 @@ dyld 因此跳过它自己的签名校验；上游那个安装守护进程也只
 **本 fork 给的替代**：设置里新增「**安装应用**」页——选一个文件夹（比如「下载」），里面所有 `.ipa` 会列出来，**点一下就装进 iOS**，不用每次都走文件选择器。同一页把巨魔为什么不行、什么样的包能装写在明面上。
 
 
+### 2e. 全屏时不要调出安卓的系统栏
+
+App 自己会把状态栏和导航栏藏起来（`MainActivity.onWindowFocusChanged` 里的
+`WindowInsetsController.hide`），但**从屏幕顶端或底端往里滑，系统还是会把它们带回来**——
+那个手势归系统管，App 拦不住。
+
+只有**有权限的 App** 能让它不再回来：`policy_control` 这个设置告诉系统「这个 App 的窗口
+是沉浸式的」，之后上下滑动也不会有系统栏。写它要 `WRITE_SECURE_SETTINGS`，**root 有，
+Shizuku 也有**（它以 shell 用户运行）。
+
+本 fork 的做法（设置 → **沉浸式模式**）：
+
+- **有 root**：App 自己执行 `settings put global policy_control immersive.full=dev.idroid.panel`
+  （顺带把 `immersive_mode_confirmations` 设成 confirmed，不再提示「下拉退出全屏」）；
+- **没有 root**：弹窗给出那条命令，一键复制 —— 用 **Shizuku** 或 **ADB** 执行都行
+  （两者都是 shell 用户，能写这个设置）；
+- 系统自己那条路也留着：**音量加、减同时按住**就是系统的「进/出沉浸式模式」命令。
+  系统在 App 之前就看到了这两个键，App 只是在这期间不把它们转给 iOS（`dispatchKeyEvent`）。
+
+设置改了之后回到面板，App 会重建自己的窗口（`MainActivity.onResume` 里比较状态），
+这样系统才会把新的策略应用到它身上。
+
 ### 3. 卡顿：先确认 GPU 渲染有没有启动
 
 iDroid 的 GPU 路径把 iOS 的 Metal 转成 Vulkan（`reims-vgpu` + `metal2vulkan`），帧直接进手机的 GPU，不拷贝。作者在 **Adreno 840** 上验证过（120 FPS 是 840 + 120Hz 屏的数字）。
