@@ -1,347 +1,280 @@
-# iDroid
+# iDroid for Xiaomi 15 Pro
 
-iDroid runs the user space of an unmodified iOS firmware on Android: launchd, about two
-hundred daemons, backboardd and SpringBoard, up to the Home Screen. The firmware's code
-runs natively on the Android device's arm64 CPU, inside an ordinary app, without root.
-There is no CPU emulation and no hypervisor: a small program, `ikernel`, stands in for
-the XNU kernel.
+在 Android 手机上跑真 iOS 的 [iDroid](https://github.com/tiann/iDroid) 专用分支，针对**小米 15 Pro**（Snapdragon 8 Elite / Adreno 830）。
 
-**Work in progress.** iDroid contains no Apple software: the app downloads the firmware
-from Apple's servers onto the device. Website: [idroid.run](https://idroid.run/).
+| 问题 | 状态 | 根因 / 现在的状态 |
+|---|---|---|
+| **无法联网** | ✅ 上游已修，本 fork 补齐 | 上游已把 guest 的 socket 桥到 Android 的（`kernel/bsd_net.cpp`）；但配套的 DNS 守护进程要 iOS SDK 才能编，**不用 Mac 的构建里 DNS 靠本 fork 的 `kernel/resolv.cpp`** |
+| **底部小白条无法回 iOS 桌面** | ✅ 本 fork 修复 | Android 手势导航抢走底边上滑，系统手势优先于 App |
+| **非常卡** | ⚠️ 待实测 | 取决于 GPU 硬渲染是否启动（CPU 软渲染必然卡） |
 
-## How it works
+上游项目：<https://github.com/tiann/iDroid> ｜ 官网：<https://idroid.run>
+上游的 README 见 [README.upstream.md](README.upstream.md)。
+本仓库遵循上游的 GPL-3.0 许可。
 
-- **`ikernel` plays XNU.** It maps the firmware's dyld shared cache, dyld and the
-  program, and enters them. Every `svc #0x80` the guest makes is trapped by a seccomp
-  filter keyed on the instruction's address and answered by `ikernel`: BSD system calls,
-  Mach traps, Mach IPC (ports, rights, messages, MIG requests to kernel objects),
-  kqueue/kevent, the pthread workqueue, IOKit.
-- **Each iOS process is a Linux process**, made by `fork`. The kernel state they share
-  (ports, messages, the process table) lives in one shared memory arena.
-- **The shared cache is prepared once, ahead of the boots** (`fwprep cache`): rebased at slide
-  0, with the thread-pointer reads rewritten. arm64e code runs with the
-  pointer-authentication keys switched off, so signed pointers are plain pointers.
-- **The hardware is described, not emulated.** The IOKit registry is built from the
-  phone's own device tree (`fwprep registry`). The display is a framebuffer service
-  that Core Animation's software renderer draws into; touch and the buttons are HID event
-  services. The speaker is iDroid's own code inside iOS: an audio driver
-  (`guest/audio`), loaded by the phone's audio server as a third party's would be, that
-  hands the mixed sound to `ikernel`.
-- **The Android app is the phone.** It carries `ikernel` as a native library, keeps the
-  firmware in its data directory, boots launchd when opened, shows the screen and plays
-  the sound. Every
-  iOS process is a child of the app's process, with its uid, inside its sandbox.
+**本仓库是上游的 fork**：上游的完整 git 历史都在，基线是上游的 `main`
+（`79278cf`）。本 fork 在它之上加了六个 commit。
 
-## Requirements
+---
 
-- An arm64 Android device with LSE atomics, Linux 5.13 or later (5.10 where the processor
-  has no pointer authentication: 5.13 is for turning its keys off), 8 GB of memory and
-  50 GB of free storage. RCpc, JSCVT and pointer authentication (Armv8.3) are not required:
-  the shared cache's authenticated branches and loads are rewritten to plain ones when it
-  is prepared (and LDAPR to LDAR where the processor has no RCpc), and where the processor
-  lacks them, ikernel does what is left of them in software when they trap
-  (experimental). The emulator works too, drawing on the CPU.
-- To build: a Mac with Xcode (the iOS SDK builds the parts that run inside iOS), the
-  Android SDK (platform 36, build-tools) and NDK 29, CMake and Ninja, a JDK, Go and Python 3
-  ([`uv`](https://github.com/astral-sh/uv) for `fw/isa_census.py`); for the scripts that
-  work with a device, `adb`. The scripts find the SDK in `ANDROID_HOME` and the NDK in
-  `ANDROID_NDK`, and talk to the device named by `ANDROID_SERIAL` (default
-  `emulator-5554`). Hardware rendering needs more ([gpu/README.md](gpu/README.md)).
-- The firmware: the IPSW of iOS 27.2.1 (24B156) for iPhone14,7. The app downloads the
-  parts of it that it uses from Apple's servers. It is Apple's software, under Apple's
-  license; complying with that license is up to you.
-
-## Getting started
-
-Download the latest `iDroid-*.apk` from [Releases](https://github.com/tiann/iDroid/releases)
-(built with hardware rendering), install it and open it. Until the device is set up, the
-app opens a first-run guide (`SetupActivity`) that:
-
-1. checks the processor, kernel, memory and free storage, and probes the GPU;
-2. has the user lift Android's limit on an app's child processes ("phantom processes": 32
-   by default, a boot has hundreds; Developer options from Android 13, ADB on 12) and
-   allow background running;
-3. downloads the firmware's three members it needs (the device tree, the System volume and
-   the OS cryptex, about 11 GB) from Apple's CDN with HTTP ranges, resumable and checked
-   against the archive's CRCs, into `files/firmware/`;
-4. makes the root with `tools/fwprep` (Go, packed as `libfwprep.so`): it reads the APFS
-   images straight out of the AEA archives (the key from the URL Apple puts in them),
-   unpacks the System volume and the OS cryptex, prepares the shared cache, writes the
-   IOKit registry and makes the Data volume, about two minutes on a phone.
-
-Then it boots iOS. The first boot of a new Data volume is the phone's first boot after a
-restore, and takes minutes at the Apple logo with a progress bar. Later boots take under
-a minute and end at the Home Screen: there is no lock screen (the Android device has its
-own), the screen stays on, and the side button does not lock. iOS keeps running while the
-app is in the background; force-stopping the app ends it.
-
-### Building
-
-To build the app yourself:
+## 快速开始
 
 ```sh
-scripts/build.sh            # ikernel                -> build/android/ikernel
-scripts/build-audio.sh      # the speaker's driver   -> build/guest-audio
-scripts/build-dns.sh        # DNS for Network.framework -> build/guest-dns
-scripts/build-installer.sh  # the IPA installer      -> build/guest-installer
-scripts/build-apk.sh        # the Android app        -> build/apk/idroid.apk
+git clone <this repo>
+cd idroid-15pro
+
+# 1. 上游 v0.2 的官方 APK（提供 GPU 硬渲染组件和扬声器驱动）
+sh scripts-15pro/fetch-upstream.sh
+
+# 2. 构建（不需要 Mac）
+sh scripts-15pro/build-apk.sh
+
+# 3. 装到手机上（USB 已连、已开 USB 调试）
+sh scripts-15pro/install.sh
+
+# 4. 看诊断
+sh scripts-15pro/diagnose.sh
 ```
 
-`build-apk.sh` also builds `tools/fwprep` for Android (with Go) and packs what is built of
-the rest; without a part it says what the app will lack. With `scripts/gpu-sources.sh` and
-`scripts/build-gpu.sh` run before, the app draws with the GPU
-([Hardware rendering](#hardware-rendering)).
-
-### From a computer
-
-`scripts/demo.sh` installs the app over adb and opens it; `scripts/demo.sh stop` stops
-iOS and the app. Where the app has no root yet, it puts a firmware staged by hand into
-the app: the System volume is copied from `/data/local/tmp/idroid/root` (the app is
-debuggable, so `run-as` can write its data directory) and a new Data volume is made from
-`work/rootfs/private/var`. Every run writes the IOKit registry from
-`work/fw/dt/d27ap.dtree` and brings the Data volume's preparation (`fwprep data`) up to
-date. It also lifts the child-process limit with `device_config`; that setting is the
-device's and stays.
-`demo.sh` leaves `files/setup-by-script` beside the root, and the app then boots without
-the guide; `files/setup-ignore-space` lets the guide go on without the free storage it
-asks for.
-
-Some scripts also read the firmware on the computer, under `work/` (git-ignored):
-
-| Path | What | Used by |
-| --- | --- | --- |
-| `work/fw/24B156-iPhone14,7/…/dyld_shared_cache_arm64e*` | the shared cache as it is in the IPSW | `scripts/sym.sh`, `scripts/build-gpu.sh` |
-| `work/cache/24B156/` | the prepared cache: `build/host/fwprep cache -from CACHE_DIR work/cache/24B156` (`scripts/build-fwprep.sh host` builds it) | `fwprep cache -patch-only` |
-| `work/fw/dt/d27ap.dtree` | the phone's device tree | `scripts/boot.sh`, `scripts/demo.sh` |
-| `work/rootfs/` | the root file system, unpacked | `scripts/demo.sh` with a staged root |
-
-`fwprep ls`, `fwprep extract` and `fwprep decrypt` read the IPSW's AEA archives and
-APFS images on the computer as well; [`ipsw`](https://github.com/blacktop/ipsw) does too.
-
-## Hardware rendering
-
-On a phone whose GPU can do it iOS draws with that GPU: its Metal goes through
-[reims-vgpu](https://github.com/steelbrain/reims-vgpu) to Vulkan, and the frames reach
-the screen without a copy, at the screen's refresh rate. An app built after
-`scripts/gpu-sources.sh` (fetches and patches the sources) and `scripts/build-gpu.sh`
-carries the GPU's host and starts it itself; without them, or on a device without such
-a GPU, iOS draws on the CPU. What the parts are, how to build, boot, test and measure
-is in [gpu/README.md](gpu/README.md).
-
-## The app
-
-`app/` (package `dev.idroid.panel`, plain Java, built without Gradle) shows the panel on
-the whole screen, under Android's hidden system bars and around a camera cutout; where
-the screen's shape is not the panel's, the panel is as large as fits. There are no
-buttons on it: the Android volume keys are the phone's, and with no lock screen the side
-button has nothing to do (should iOS turn the panel off, a touch presses it). Swipes from
-the screen's edges reach iOS as its own edge swipes (Home, Control Center); Android shows
-its bars over the picture for a moment when one starts there.
-
-What iOS plays on its speaker, the app plays (`AudioLink.java`, an `AudioTrack`), while
-it is on screen. iOS sets its own volume with the volume keys; Android's media volume
-applies on top of it.
-
-While iOS has no picture to show, the panel shows the project's own: an Android robot
-with an apple on its belly, iOS inside Android. `BootAnimation.java` animates it (the
-robot tips its head open like a lid, the apple hops in), but the animation is switched
-off for now (`PanelView.ANIMATE`), because redrawing the screen sixty times a second
-takes the processors iOS is booting on. The launcher icon is the same picture;
-`tools/gen_logo.py` writes its vectors and `assets/idroid-logo.svg`.
-
-An `.ipa` shared to the app or opened with it from Android ("Install in iOS") is
-installed in iOS and shows on the last Home Screen page. `Installer.java` unpacks the
-`.app` into an inbox in the root; a daemon inside iOS (`guest/installer`, the launchd job
-`dev.idroid.installd`) makes its containers, moves it in and has the app database rebuilt.
-Only apps whose code is not encrypted run: an App Store download is encrypted, a build of
-one's own is not.
-
-iOS's log: `adb shell run-as dev.idroid.panel cat files/ikernel.log`.
-
-## Development
+`fetch-upstream.sh` 从上游的 release 下载 v0.2 的包并核对它的 SHA-256。GitHub 直连
+不通时给它一个镜像：
 
 ```sh
-scripts/build-guest.sh      # tests/guest -> build/guest (needs the iOS SDK)
-scripts/run.sh --log missing /usr/local/bin/foundation   # one guest program under ikernel
-scripts/test-guest.sh       # every self-checking test, guest and host side
-scripts/test-audio.sh       # boots iOS, plays a tone in it, and listens for it on the audio link
-scripts/boot.sh [options]   # boots iOS as adb's shell user, outside the app
-scripts/sym.sh 0x18053efd8  # guest address -> symbol in the firmware's cache
+GITHUB_MIRROR=https://gh-proxy.com/ sh scripts-15pro/fetch-upstream.sh
 ```
 
-Two places on a device can hold the firmware, and the scripts take either
-(`IDROID_TARGET`, `scripts/device.sh`): `shell`, the default, is `/data/local/tmp/idroid`,
-run as adb's shell user; `app` is the app's own data, reached as the app's user with
-`run-as`. One is enough, and the firmware is 28 GB: on a device that has the app's, the
-tests run on it, beside the app's system and without ending it:
+---
+
+## 与官方版并存
+
+本 fork 用自己的签名，与官方版不同，Android 不允许直接覆盖安装。要两个同时在手机上，
+就给这个 fork 自己的包名和面板端口重新构建一次——**上游的源码不用改**，构建脚本会
+把要编译的那份复制出来改写：
 
 ```sh
-IDROID_TARGET=app scripts/run.sh /usr/local/bin/foundation
-IDROID_TARGET=app scripts/test-guest.sh
+APP_ID=dev.idroid.panel15 APP_PORT=27043 APP_LABEL="iDroid 15 Pro" \
+  sh scripts-15pro/build-apk.sh
+PKG=dev.idroid.panel15 sh scripts-15pro/install.sh
 ```
 
-There this build's `ikernel` is put into the app's `files/dev` and run from it, with a
-scratch directory of its own (`run-as` may execute the app's files, which the app itself
-may not): a change needs no new package to be tried. The app's system takes ikernel
-options from `files/ikernel.args`, one argument a line, at its next boot.
+改到的东西（`APP_ID` 里的 `dev.idroid.panel` 全部换成新包名，`APP_PORT` 换掉端口）：
 
-`scripts/boot.sh` runs the same system from `/data/local/tmp/idroid` as the shell user,
-where logs are within reach and any `ikernel` option can be given:
+| 地方 | 是什么 | 不改会怎样 |
+|---|---|---|
+| `package` / `authorities` / `taskAffinity` | 包名、ContentProvider 的 authority | 两个 App 抢同一个 provider，装不上 |
+| `res/xml/shortcuts.xml` | 桌面图标的快捷方式指向哪个包 | 跳到另一个 App |
+| `Gpu.java` 的 `@dev.idroid.panel.gpu` | GPU host 的**抽象 socket 名**（全局命名空间） | 两个 App 的 GPU host 串台 |
+| `PanelLink.java` 的 `27042` | 面板链路和音频链路的 TCP 端口 | 两个 App 抢端口；还会误判「iOS 已在运行」而连到对方的内核 |
 
-| Option | |
-| --- | --- |
-| `--log trap,missing,load,vm,path,enter,caller,frames` | what to trace: every trap, unimplemented calls, images, memory, paths, trap entries, callers' stacks; `frames`: once a second, the swaps the display showed and how long each waited |
-| `--only PROG,…` | trace only these programs |
-| `--guest-env K=V` | adds to the environment of the traced programs (`OS_ACTIVITY_DT_MODE=1` sends os_log to stderr) |
-| `--probe ADDR[:HITS[:REG:OFF]]`, `--poke ADDR=INSN` | log registers at a guest address; patch an instruction |
-| `--panel-port N` | the panel link's port (0: none) |
-| `--scratch DIR` | where this run keeps its own state (the shared arena), for a guest run beside a booted system on the same root |
-| `--gpu SOCKET`, `--gpu-not PROG`, `--gpu-record FILE` | hardware rendering: the GPU's host to carry Metal out ([gpu/README.md](gpu/README.md)); programs that get no GPU; answers from a device's record with no host |
-| `--refresh HZ` | the panel's refresh rate (60): how often Core Animation draws at most, and what the app asks this phone's screen for |
+端口不用改内核重编：内核本来就有 `--panel-port` 这个运行时选项，App 现在每次启动都
+把自己用的端口告诉它（`Kernel.java` 里多了两行，默认值不变）。
 
-Inside the app the same options go, one per line, into `files/ikernel.args`; a guest
-program named in `files/ikernel.run` runs instead of launchd.
+### 用官方版下载的 iOS 文件（需要 root）
 
-**Guest networking** uses Android sockets and the app’s network access. Outbound access is enabled by default for every
-guest app and background service, including daemons started before an app is opened. The optional `idroid-dns` daemon
-answers Network.framework address lookups through Android’s resolver (IPv4 only).
-Network.framework sees a single interface. Network changes are not signalled yet.
-Listening sockets take connections from the device itself only (loopback): the services the
-firmware listens for on every interface (lockdownd, remote pairing) are not put on the Android
-device's network.
-WebKit Networking falls back to TCP for HTTPS. Its IPv4 UDP port 443 attempts via
-`connectx` return `ENETUNREACH` because QUIC path migration requires NECP flow
-registrations that the kernel does not yet provide.
+官方版 App 的数据目录里有：
 
-**The panel link** (`kernel/hostlink.h`) is how the screen leaves `ikernel`: a TCP socket
-on 127.0.0.1:27042 served by the process that owns the framebuffer (backboardd). Frames
-(when the picture changes, at most 30 a second) and the panel's power state go out;
-touches and button changes come in. The app is one client; `tools/panel.py` is another,
-for the development machine:
+```
+/data/data/dev.idroid.panel/files/root        准备好的 iOS 系统（约 20 GB）
+/data/data/dev.idroid.panel/files/firmware    下载的固件（约 11 GB）
+```
+
+装共存版时，Android 不会把这些给你——每个包有各自的用户和目录。所以官方版要用
+iOS，得先把文件**移交**过去（需要 root）：
 
 ```sh
-adb forward tcp:27042 tcp:27042
-tools/panel.py swipe 0.5 0.995 0.5 0.3 shot home.png
+# 1. 官方版已经把固件下好、iOS 系统也做好了之后：
+sh scripts-15pro/share-root.sh adopt dev.idroid.panel15
+
+# 2. 看现在在哪
+sh scripts-15pro/share-root.sh status
+
+# 3. 想还给官方版的时候
+sh scripts-15pro/share-root.sh release dev.idroid.panel15
 ```
 
-It serves several clients at once, the app among them. A client started before
-backboardd is up (some twenty seconds into a boot) reaches nothing and hangs.
+要点：
 
-**The audio link** is the speaker's way out, a second socket on the next port (27043).
-The driver in the phone's audio server (`guest/audio/idroid_audio.c`: an
-AudioServerPlugIn with one output device, `Speaker`, the name the firmware's audio
-routing knows the built-in speaker by) writes each cycle of mixed sound to
-`/dev/idroid-audio`, a device only `ikernel` has; `ikernel` sends it to the link's client:
-16-bit stereo at 48 kHz, only while something plays. `tools/panel.py listen out.wav 10`
-records it on the development machine. Everything above the driver is the firmware's
-own: audio sessions, routes, volume, mixing.
+- **需要 root**（Magisk / KernelSU 的 `su`）。第一次会弹窗授权「Shell」，要同意。
+- 移动是**改名**（同一个 `/data` 文件系统），不复制 20 GB；剩下的 `chown` + `chcon`
+  要走一遍整棵树（20 GB 大概一两分钟）。不用重下 11 GB，也不用重做 20 GB。
+- 移过去之后，共存版**直接启动现成的 iOS 系统**：App 只看 `files/root/sbin/launchd`
+  在不在；就算要重装固件，下载那一步也会跳过已经存在的成员
+  （`FirmwareDownload` 里 `if (file.exists()) continue`）。
+- **iOS 系统同一时刻只能属于一个 App**：Android 每个包一个用户，这是系统的规矩。
+  要来回切换就跑 `release` / `adopt`。
+- 卸载任一个包都会删掉它自己那份 iOS 系统。移交之后，官方版那边就没有了（再还给
+  官方版就是 `release`）。
 
-Things that cost time:
+---
 
-- The device's `grep` is toybox's: `a\|b` matches nothing, without a word. `grep -E 'a|b'`
-  there (and `-a` on the logs), or pull the file and search it on the Mac.
-- `adb shell kill -30 PID` (the host pid of a guest process) writes every guest thread's
-  pc and frames to the log; `scripts/sym.sh` names the addresses. It stops the process for
-  seconds.
-- A guest's stderr and os_log reach the log only with `--log trap`, for the programs
-  `--only` names.
-- `scripts/run.sh` under the shell target ends the system booted there (they share the
-  directory's arena); a guest run beside a booted system needs `--scratch`, as
-  `scripts/test-gpu.sh` and `run.sh` under the app target do it.
-- As the app's user, a walk over all of `/proc` takes eight seconds on a phone (every
-  other user's process is refused, one by one): `ps -o pid= -u $(id -u)` first.
-- A boot that is slow is usually waiting for a daemon that hangs or keeps dying, not
-  working: look for what restarts, and for watchdogs at 10, 60, 240 and 300 seconds.
-- The first boot of a new Data volume takes minutes (the migration, 49 system apps); with
-  the app's window in front it takes three times as long on the emulator, where every
-  frame of the progress bar crosses the panel link.
-- This firmware's launchd takes its jobs from one cache, `/System/Library/xpc/launchd.plist`
-  alone: a plist dropped into a LaunchDaemons directory is ignored. A test that must be a
-  job is added to the cache for one boot (`scripts/test-audio.sh`).
-- dyld refuses unsigned code in the root; an ad hoc signature (`codesign -s -`) is enough.
+## 三个问题的详情
 
-`scripts/prepare-data.sh` (run by `run.sh`, `boot.sh` and `demo.sh`) runs `fwprep data` on
-the device, which makes what a restore leaves on a device: directories of the Data volume,
-the persona manifest, a finished Setup Assistant, the daemons of missing hardware switched
-off, and the disk, a sparse image that the firmware's own `newfs_apfs` formats as the APFS
-container. The image is what `/dev/disk0s1` reads as (the boot-time `fsck` checks it); the
-files themselves live in the root directory. It also switches the lock screen off
-(SpringBoard's `SBDontLockEver`, as a managed preference of the user); with
-`IDROID_LOCKSCREEN=1` in the environment the phone keeps it.
+### 1. 联网：上游的网络栈，和本 fork 补的解析器
 
-`tools/fwprep` is the one place each step of the firmware's preparation is written: the
-app's install and the scripts run the same code. A new patch of the shared cache's code
-goes into `codePatches` in `tools/fwprep/cache.go`; `fwprep cache -patch-only DIR` adds it
-to a cache prepared before (`work/cache/24B156`, or a device's
-`private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld`).
+上游 `kernel/bsd_net.cpp` 把 guest 的 socket 调用桥到宿主 Android 的 socket：
+`socket` / `connect` / `connectx` / `bind` / `listen` / `accept` / `sendto` /
+`recvfrom` / `sendmsg` / `recvmsg` / `getsockopt` / `setsockopt` / `shutdown`，
+外加 NECP 的桩。宿主的 Wi-Fi、路由因此自然可用。
 
-## Layout
+DNS 上游的做法是给 guest 一个系统调用 `net.idroid.resolve4`，**iOS 里的
+`idroid-dns` 守护进程**用它去问 Android 的解析器（`/dev/socket/dnsproxyd`，所以
+手机的 Private DNS 也算数）。那个守护进程是 iOS 目标的可执行文件
+（`scripts/build-dns.sh` 用 `xcrun -sdk iphoneos clang`），**没有 Mac 编不出来**。
 
-| Path | What |
-| --- | --- |
-| `kernel/` | `ikernel` (C++20, static, Android arm64) |
-| `kernel/entry.S`, `signals.cpp` | entering guest code; the signal path (x18 and TPIDR_EL0 switching) |
-| `kernel/loader.cpp`, `commpage.cpp` | shared cache, dyld, executable, initial stack, commpages |
-| `kernel/trap.cpp`, `bsd*.cpp`, `mach.cpp` | trap dispatch; BSD calls, sysctl, proc_info; Mach traps |
-| `kernel/ipc.cpp`, `mig.cpp` | ports, rights, messages, port sets, timers; MIG routines of kernel objects |
-| `kernel/threads.cpp`, `kevent.cpp` | pthreads, the workqueue, semaphores; kqueue, kevent, workloops |
-| `kernel/proc.cpp`, `shm.cpp`, `vm.cpp`, `memobj.cpp` | processes; the shared arena and its locks; the guest address space; memory entries |
-| `kernel/iokit.cpp`, `iosurface.cpp`, `hostlink.cpp` | IOKit registry and user clients (framebuffer, HID, keybag); IOSurface; the panel link and the audio link |
-| `kernel/gen/` | trap and MIG routine names, generated from XNU's tables (`tools/gen_*_names.py`) |
-| `fw/` | `isa_census.py` (which instructions the firmware's cache uses) |
-| `tools/fwprep/` | the firmware's preparation (Go), on the device and on a computer alike: the images out of the AEA archives, the shared cache (`cache.go`), the IOKit registry from the device tree (`registry.go`), the Data volume (`data.go`); `scripts/build-fwprep.sh` builds it for Android and for this machine |
-| `tools/` | also `panel.py` (panel and audio link client), `gen_logo.py` |
-| `guest/audio/` | the speaker's driver, loaded by iOS's audio server (built with the iOS SDK, arm64e) |
-| `guest/installer/` | the IPA installer's daemon inside iOS (`scripts/build-installer.sh`) |
-| `gpu/` | hardware rendering: the GPU's host process, patches to reims-vgpu and metal2vulkan, the Metal bundle's build, tests ([gpu/README.md](gpu/README.md)) |
-| `app/` | the Android app |
-| `scripts/` | build, run, boot, demo, tests; `device.sh` says where iOS lives on the device (`IDROID_TARGET=shell` or `app`) |
-| `tests/guest/` | test programs that run as iOS processes (built with the iOS SDK, arm64e) |
-| `tests/host/` | tests of `ikernel`'s own parts, run on the device |
-| `site/` | the website, [idroid.run](https://idroid.run/), published to GitHub Pages by `.github/workflows/site.yml` on a push to `main` |
-| `spikes/p0probe.c` | checks what a host allows (seccomp traps, PAuth keys, …) |
-| `work/` (ignored) | firmware, root file system, prepared cache; under `work/src`, Apple's open sources (for reference; `kernel/gen/` was made from the tables of [xnu](https://github.com/apple-oss-distributions/xnu) at `xnu-12377.1.9`) and the reims-vgpu and metal2vulkan working copies |
-| `build/` (ignored) | everything built |
+于是这个 fork 补上另一条路：**把手机自己的 DNS 服务器写进 guest 的
+`/etc/resolv.conf`**（`kernel/resolv.cpp`）。guest 自己的解析器（mDNSResponder，
+经典路径）就有了服务器可问，而那些查询走的是上游桥接过去的 socket。
 
-## Legal
+- 服务器从 `getprop net.dns1..4` 取；没有就读宿主自己的 `/etc/resolv.conf`
+  （跳过 `127.0.0.1` 的 stub 解析器——guest 到不了宿主的 loopback）。
+- 写在 `/private/etc/resolv.conf`：固件里 `/etc` 是它的软链。
+- 固件自己那份 resolv.conf 在就不动它。
 
-iDroid is an independent project, not affiliated with or endorsed by Apple or Google.
-iOS and iPhone are trademarks of Apple Inc.; Android is a trademark of Google LLC.
+这样，不用 Mac 的构建里 **socket 和 DNS 都通**；有 Mac 的话，上游那个守护进程还能
+额外覆盖 Network.framework 的查询（IPv4）。
 
-This repository contains no firmware and no code of Apple's. `kernel/gen/` holds names
-of system calls and MIG routines taken from the tables in Apple's open-source XNU;
-`gpu/bundle/compat/` declares a few calls and records as those sources give them, and
-names one class of the firmware's IOGPU framework, for the link.
+### 2. 底部小白条：接管 home 手势
 
-The Android robot in the app's icon and boot picture is reproduced or modified from work
-created and shared by Google and used according to terms described in the
-[Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
-The apple is the project's own drawing.
+Android 的手势导航把「从底边上滑」判给自己的 Home，系统手势优先，App 收不到这个触摸，所以 iOS 的 Home（iOS 里同样是底边上滑）永远触发不了。上游 `MainActivity.java` 只注册了 **back** 手势（把左边缘右滑转成 iOS 的导航栈返回），没有处理 home。
 
-## License
+**本 fork 的修复**：
 
-Copyright (C) 2026 the iDroid authors (each commit's author, in the git history).
+- `MainActivity.excludeBottom()` —— 用 `setSystemGestureExclusionRects` 把屏幕底部 72px 从系统手势中排除，让 App 先收到触摸
+- `PanelView.homeSwipe()` —— 识别底边上滑（起始在底部 72px 内、上滑超过 220px、横向偏移不超过 80px），合成 iOS 的边缘手势交给 iOS：手指从底边进入再向上移动，这正是 iOS 区分「Home 上滑」和其它触摸的方式
 
-iDroid is free software: you can redistribute it and/or modify it under the terms of the
-GNU General Public License as published by the Free Software Foundation, either version 3
-of the License, or (at your option) any later version ([LICENSE](LICENSE)). It is
-distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even
-the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. Each source
-file names its license on its first line (`SPDX-License-Identifier`).
+**如果仍然不行**：Android 的手势排除有系统上限（底部区域不可完全排除）。改用三键导航（开发者选项 → 导航模式），底部没有手势条，iOS 就能收到完整的上滑。
 
-As section 7(e) of the GPL allows, the license grants no rights under trademark law to
-the name "iDroid" or to the project's picture: a changed version takes a name and an icon
-of its own ([TRADEMARKS.md](TRADEMARKS.md)).
+### 3. 卡顿：先确认 GPU 渲染有没有启动
 
-Other people's work in the repository and in the app stays under its own license:
+iDroid 的 GPU 路径把 iOS 的 Metal 转成 Vulkan（`reims-vgpu` + `metal2vulkan`），帧直接进手机的 GPU，不拷贝。作者在 **Adreno 840** 上验证过（120 FPS 是 840 + 120Hz 屏的数字）。
 
-- `gpu/patches/` holds changes to reims-vgpu and metal2vulkan, which are their authors'
-  under the GNU GPL (version 2 or later) or LGPL (version 3 or later); the patches, and
-  `gpu/bundle/compat/` that the bundle's build uses, carry those licenses
-  (`GPL-2.0-or-later OR LGPL-3.0-or-later`). The app carries the two built from their
-  sources at the commits `scripts/gpu-sources.sh` pins, with these patches.
-- `tools/fwprep/aea/` is blacktop's, under the MIT license
-  ([its LICENSE](tools/fwprep/aea/LICENSE)).
+如果 `gpu-host` 起不来，就会**静默降级到 CPU 软件渲染** —— Core Animation 用 CPU 画每一帧，必然非常卡。
 
-Contributions are under the license of the files they change, signed off under the
-Developer Certificate of Origin: [CONTRIBUTING.md](CONTRIBUTING.md).
+```sh
+sh scripts-15pro/diagnose.sh
+```
+
+看 `gpu-host.log` 里有没有 `listening on`：
+
+- 有 → 硬件渲染生效，卡顿另有原因
+- 没有 → CPU 渲染，这就是卡的原因
+
+**如果确认是 CPU 渲染**，两条路：
+
+1. **给 metal2vulkan 打补丁**，让它接受 Adreno 830 的驱动。补丁的位置在 `gpu/patches/`，上游的 `scripts/gpu-sources.sh` 会把上游源码拉下来并打上这些补丁；改完用 `scripts/gpu-sources.sh save` 存回去。**这一步需要 Rust nightly 和 iOS SDK，只能在 Mac 上做**（bundle 要用 iOS SDK 编译）。上游最近给 metal2vulkan 补了一大块 Adreno 的原地读修复（`gpu/patches/metal2vulkan.patch`、`docs/gpu/in-place-attachment-reads.md`），一并打上。
+2. **临时缓解**：在 App 数据目录放一个 `no-gpu` 文件（强制 CPU 渲染），并用 `files/ikernel.args` 里的 `--refresh 30` 降低刷新压力。
+
+---
+
+## 目录结构
+
+```
+kernel/            内核（XNU 的替身）。resolv.cpp 是本 fork 的解析器
+app/src/           App 的 Java 代码。PanelView.java / MainActivity.java 有手势修复
+device/15pro.env   小米 15 Pro 的设备档案：硬件事实、已知问题、诊断提示
+scripts-15pro/     构建、安装、诊断脚本（不依赖 Mac），以及共用 iOS 系统文件的脚本
+patches/           相对上游的补丁导出
+upstream/          官方 v0.2 APK 放这里（构建时取它的 GPU 组件）。不在版本控制里，
+                   由 scripts-15pro/fetch-upstream.sh 下载
+```
+
+### 与上游的关系
+
+代码主体是上游 `main` 的完整副本（本仓库的 fork 点，上游历史完整保留），本 fork 只改动这些文件：
+
+```
+kernel/resolv.cpp                      新增：把手机的 DNS 服务器写进 guest 的 resolv.conf
+kernel/resolv.h                        新增：接口声明
+kernel/main.cpp                        启动时写 resolv.conf
+CMakeLists.txt                         加入 resolv.cpp
+app/src/.../MainActivity.java          excludeBottom() 手势排除区
+app/src/.../PanelView.java             homeSwipe() 识别并转交 iOS
+app/src/.../Kernel.java                把面板端口告诉内核（--panel-port）
+```
+
+---
+
+## 构建说明
+
+`scripts-15pro/build-apk.sh` 是本 fork 相对上游最大的实用改进：**不需要 Mac**。
+
+上游 `scripts/build-apk.sh` 需要 Xcode（iOS 侧程序：扬声器驱动、IPA 安装守护进程、
+DNS 守护进程）和 Go（固件准备 `tools/fwprep`）。本脚本改为：
+
+| 组件 | 哪来的 |
+|---|---|
+| `libikernel.so`（内核） | 本仓库源码，NDK 编译 |
+| `classes.dex`（App 的 Java） | 本仓库源码，JDK 编译 |
+| `libidroidpanel.so` / `libidroidrelay.so` | 本仓库源码，NDK 编译 |
+| `libfwprep.so`（固件准备） | **有 Go 就本机交叉编译**（含 cgo 的 LZFSE），没有就取官方包里的 |
+| `libgpuhost.so` / `libreims_vgpu*.so` | 官方 v0.2 包（GPU 硬渲染，重建需要 Rust + iOS SDK） |
+| `assets/gpu/reims-graphics.bundle/` | 官方 v0.2 包（Metal bundle，重建需要 iOS SDK） |
+| `assets/audio/iDroidAudio.driver/` | 官方 v0.2 包（扬声器驱动，需要 Xcode） |
+| `assets/daemons/idroid-installd` | 官方 v0.2 包（IPA 安装器，需要 Xcode） |
+| `assets/daemons/idroid-dns` | **没有**：要 iOS SDK。DNS 靠 `kernel/resolv.cpp` |
+
+上游 v0.2 之后的 `guest/installer/`、`guest/audio/` 没有改动，所以复用官方包的 IPA
+安装器和扬声器驱动是安全的。
+
+**`gpu/` 有一点不同，要说清楚**：v0.2 之后上游只改了两样东西——`gpu/README.md` 和
+`gpu/patches/metal2vulkan.patch`（`+467` 行，Adreno 的原地读修复）。也就是说
+**不用 Mac 的构建拿到的 metal2vulkan 就是 v0.2 那版，没有这些 Adreno 修复**。对
+Adreno 830 来说这是实打实的差别：`f0847dc` 修的正是「原地读 framebuffer 时数据被
+弄坏」，那类崩溃在 Adreno 上出现过。想要修复版，只能在 Mac 上重建 bundle（见下文
+第 3 节）。
+
+**没有 Go 时的差别**：官方 v0.2 的 `libfwprep.so` 少一个「从本地 IPSW 文件安装」的功能
+（`-local-ipsw` 参数是 v0.2 之后才有的）。从网络下载并安装固件的流程不受影响。
+
+**没有 idroid-dns 时的差别**：Network.framework 的地址查询没有专门的守护进程来答，
+guest 自己的解析器（经典路径）来答——这正是 `kernel/resolv.cpp` 写 resolv.conf 的原因。
+
+需要的环境：
+
+| 工具 | 版本 |
+|---|---|
+| Android SDK | platform android-36 + build-tools 36 |
+| Android NDK | 28 或 29 |
+| JDK | 17 |
+| CMake | ≥ 3.22 |
+| Ninja | 任意 |
+| Python | 3（`scripts-15pro/zip.py` 替代 git bash 缺失的 zip） |
+| Go | 可选，1.26（`tools/fwprep/go.mod` 指定），只用于编译 `libfwprep.so` |
+
+### 构建选项
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `APP_ID` | `dev.idroid.panel` | 换一个包名，和官方版并排装（见上文） |
+| `APP_PORT` | `27042` | 面板链路的端口（音频链路是它 +1） |
+| `APP_LABEL` | `iDroid` | 桌面上的名字 |
+| `APK_NAME` | 自动 | 输出的 APK 文件名 |
+| `VERSION_NAME` / `VERSION_CODE` | 从 git 来 | 版本名与版本号 |
+
+---
+
+## 验证状态
+
+- ✅ 内核编译通过（arm64 静态可执行文件），含上游的网络栈和本 fork 的解析器
+- ✅ App 的 Java 编译通过，APK 构建成功
+- ✅ APK 签名验证通过
+- ✅ APK 内容核对：GPU 硬渲染组件、扬声器驱动、IPA 安装器、固件准备工具
+  全部与官方 v0.2 包一致
+- ✅ 两个包名都能构建（`dev.idroid.panel` 与 `dev.idroid.panel15`），端口、socket 名、
+  authority 都跟着改对
+- ✅ 从全新的 clone 构建通过（仓库开箱即可出包）
+- ⏳ **未在真机验证**：三个修复的实际效果待小米 15 Pro 实测
+
+---
+
+## 上游链接
+
+- 源码：<https://github.com/tiann/iDroid>
+- 本 fork：<https://github.com/ios-qingwa/iDroid>
+- 官网：<https://idroid.run>
+- 作者：weishu（tiann），Magisk / KernelSU 的作者
+- 姊妹项目：[Twoyi](https://twoyi.app)（在 iPhone 上跑 Android）、
+  [silike](https://silike.app)（在浏览器里跑 iOS 应用）
+
+本仓库不是官方项目，与 Apple、Google 无关。iDroid 不含任何 Apple 软件，
+固件由 App 在首次运行时从 Apple 的服务器下载，遵守其许可协议是使用者自己的责任。
