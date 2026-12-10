@@ -13,7 +13,7 @@
 本仓库遵循上游的 GPL-3.0 许可。
 
 **本仓库是上游的 fork**：上游的完整 git 历史都在，基线是上游的 `main`
-（`79278cf`）。本 fork 在它之上加了六个 commit。
+（`79278cf`）。本 fork 在它之上加了七个 commit。
 
 ---
 
@@ -255,14 +255,25 @@ guest 自己的解析器（经典路径）来答——这正是 `kernel/resolv.c
 
 ## 验证状态
 
-- ✅ 内核编译通过（arm64 静态可执行文件），含上游的网络栈和本 fork 的解析器
-- ✅ App 的 Java 编译通过，APK 构建成功
-- ✅ APK 签名验证通过
+在 Windows 11 + Android SDK（build-tools 36.0.0 / platform 36 / NDK 28.2.13676358）
++ JDK 17 + CMake 4.5.1 + Ninja 1.13.2 + Python 3.12 上验证过：
+
+- ✅ 内核编译通过（arm64 静态可执行文件，9.4 MB），含上游的网络栈
+  （`kernel/bsd_net.cpp`）和本 fork 的解析器（`kernel/resolv.cpp`）
+- ✅ App 的 Java 编译通过，APK 构建成功（16,975,851 字节）
+- ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`）
 - ✅ APK 内容核对：GPU 硬渲染组件、扬声器驱动、IPA 安装器、固件准备工具
-  全部与官方 v0.2 包一致
-- ✅ 两个包名都能构建（`dev.idroid.panel` 与 `dev.idroid.panel15`），端口、socket 名、
-  authority 都跟着改对
-- ✅ 从全新的 clone 构建通过（仓库开箱即可出包）
+  共 11 项与官方 v0.2 包**逐字节一致**；`classes.dex`、`resources.arsc`、
+  `AndroidManifest.xml` 三个本机构建的部分确实不同
+- ✅ 内核二进制里确实带着本 fork 的解析器（`net.dns1`…`net.dns4`、`resolv.conf`
+  字符串在内；官方 v0.2 的内核里没有）
+- ✅ 两个包名都能构建（`dev.idroid.panel` 与 `dev.idroid.panel15`），逐项核对过
+  改写结果：包名、`taskAffinity`、provider 的 `authorities`、面板端口
+  （27042 / 27043）、音频端口（+1）、GPU 的抽象 socket 名
+  （`@dev.idroid.panel.gpu` / `@dev.idroid.panel15.gpu`）
+- ✅ 从全新的 clone 构建通过：`git clone` → `fetch-upstream.sh` → `build-apk.sh`
+  （`fetch-upstream.sh` 走镜像约 7.5 MB/s，SHA-256 校验通过）
+- ✅ `patches/` 里两个补丁在纯上游基线上 `git apply --check` 干净通过
 - ⏳ **未在真机验证**：三个修复的实际效果待小米 15 Pro 实测
 
 ---
