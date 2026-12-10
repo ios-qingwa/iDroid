@@ -13,7 +13,7 @@
 本仓库遵循上游的 GPL-3.0 许可。
 
 **本仓库是上游的 fork**：上游的完整 git 历史都在，基线是上游的 `main`
-（`79278cf`）。本 fork 在它之上加了七个 commit。
+（`79278cf`）。本 fork 在它之上加了九个 commit。
 
 ---
 
@@ -45,65 +45,53 @@ GITHUB_MIRROR=https://gh-proxy.com/ sh scripts-15pro/fetch-upstream.sh
 
 ---
 
-## 与官方版并存
+## 换掉官方版，保住它下好的 iOS 文件
 
-本 fork 用自己的签名，与官方版不同，Android 不允许直接覆盖安装。要两个同时在手机上，
-就给这个 fork 自己的包名和面板端口重新构建一次——**上游的源码不用改**，构建脚本会
-把要编译的那份复制出来改写：
-
-```sh
-APP_ID=dev.idroid.panel15 APP_PORT=27043 APP_LABEL="iDroid 15 Pro" \
-  sh scripts-15pro/build-apk.sh
-PKG=dev.idroid.panel15 sh scripts-15pro/install.sh
-```
-
-改到的东西（`APP_ID` 里的 `dev.idroid.panel` 全部换成新包名，`APP_PORT` 换掉端口）：
-
-| 地方 | 是什么 | 不改会怎样 |
-|---|---|---|
-| `package` / `authorities` / `taskAffinity` | 包名、ContentProvider 的 authority | 两个 App 抢同一个 provider，装不上 |
-| `res/xml/shortcuts.xml` | 桌面图标的快捷方式指向哪个包 | 跳到另一个 App |
-| `Gpu.java` 的 `@dev.idroid.panel.gpu` | GPU host 的**抽象 socket 名**（全局命名空间） | 两个 App 的 GPU host 串台 |
-| `PanelLink.java` 的 `27042` | 面板链路和音频链路的 TCP 端口 | 两个 App 抢端口；还会误判「iOS 已在运行」而连到对方的内核 |
-
-端口不用改内核重编：内核本来就有 `--panel-port` 这个运行时选项，App 现在每次启动都
-把自己用的端口告诉它（`Kernel.java` 里多了两行，默认值不变）。
-
-### 用官方版下载的 iOS 文件（需要 root）
-
-官方版 App 的数据目录里有：
+本 fork 的包名就是官方版的 `dev.idroid.panel`，但**签名不同**（仓库里那把固定的调试
+密钥，见下文「签名」）。Android 不允许签名不同的包互相覆盖，所以装这个包之前，官方版
+必须先卸载——而卸载会把它数据目录里的东西一起删掉：
 
 ```
 /data/data/dev.idroid.panel/files/root        准备好的 iOS 系统（约 20 GB）
 /data/data/dev.idroid.panel/files/firmware    下载的固件（约 11 GB）
 ```
 
-装共存版时，Android 不会把这些给你——每个包有各自的用户和目录。所以官方版要用
-iOS，得先把文件**移交**过去（需要 root）：
+**有 root 的话，这两样可以先挪到安全的地方，装完新包再放回去**，不用重下 11 GB、也不用
+重做 20 GB：
 
 ```sh
-# 1. 官方版已经把固件下好、iOS 系统也做好了之后：
-sh scripts-15pro/share-root.sh adopt dev.idroid.panel15
+sh scripts-15pro/install.sh          # 里面会自动做这两步
+```
 
-# 2. 看现在在哪
-sh scripts-15pro/share-root.sh status
+`install.sh` 会这么走：
 
-# 3. 想还给官方版的时候
-sh scripts-15pro/share-root.sh release dev.idroid.panel15
+1. 官方版还在、而且它的 iOS 文件都在 → `share-root.sh save`：把 `files/root` 和
+   `files/firmware` **改名**挪到 `/data/local/tmp/idroid-ios/`（不在 App 的数据目录里，
+   所以卸载不会碰到它）
+2. 卸载官方版
+3. 装上这个补丁版
+4. `share-root.sh restore`：把文件挪回 `/data/data/dev.idroid.panel/files/`，然后
+   `chown` + `chcon` 交给新包的用户和 SELinux 标签
+
+也可以自己一步步来：
+
+```sh
+sh scripts-15pro/share-root.sh save      # 挪到安全的地方
+sh scripts-15pro/share-root.sh status    # 看现在在哪
+sh scripts-15pro/share-root.sh restore   # 装好之后挪回来
 ```
 
 要点：
 
 - **需要 root**（Magisk / KernelSU 的 `su`）。第一次会弹窗授权「Shell」，要同意。
+  没有 root 的话官方版的 iOS 文件会被删掉，新包从零开始下载。
 - 移动是**改名**（同一个 `/data` 文件系统），不复制 20 GB；剩下的 `chown` + `chcon`
-  要走一遍整棵树（20 GB 大概一两分钟）。不用重下 11 GB，也不用重做 20 GB。
-- 移过去之后，共存版**直接启动现成的 iOS 系统**：App 只看 `files/root/sbin/launchd`
-  在不在；就算要重装固件，下载那一步也会跳过已经存在的成员
+  要走一遍整棵树（20 GB 大概一两分钟）。
+- 放回来之后**直接启动现成的 iOS 系统**：App 只看 `files/root/sbin/launchd` 在不在；
+  就算要重装固件，下载那一步也会跳过已经存在的成员
   （`FirmwareDownload` 里 `if (file.exists()) continue`）。
-- **iOS 系统同一时刻只能属于一个 App**：Android 每个包一个用户，这是系统的规矩。
-  要来回切换就跑 `release` / `adopt`。
-- 卸载任一个包都会删掉它自己那份 iOS 系统。移交之后，官方版那边就没有了（再还给
-  官方版就是 `release`）。
+- **官方版的包名和这个一样**，所以两个不能同时装；iOS 系统也只能有一个。这是 Android
+  每个包一个用户的规矩，不是这个 fork 的限制。
 
 ---
 
@@ -172,7 +160,7 @@ sh scripts-15pro/diagnose.sh
 kernel/            内核（XNU 的替身）。resolv.cpp 是本 fork 的解析器
 app/src/           App 的 Java 代码。PanelView.java / MainActivity.java 有手势修复
 device/15pro.env   小米 15 Pro 的设备档案：硬件事实、已知问题、诊断提示
-scripts-15pro/     构建、安装、诊断脚本（不依赖 Mac），以及共用 iOS 系统文件的脚本
+scripts-15pro/     构建、安装、诊断脚本（不依赖 Mac），以及保住 iOS 系统文件的脚本
 patches/           相对上游的补丁导出
 upstream/          官方 v0.2 APK 放这里（构建时取它的 GPU 组件）。不在版本控制里，
                    由 scripts-15pro/fetch-upstream.sh 下载
@@ -189,8 +177,9 @@ kernel/main.cpp                        启动时写 resolv.conf
 CMakeLists.txt                         加入 resolv.cpp
 app/src/.../MainActivity.java          excludeBottom() 手势排除区
 app/src/.../PanelView.java             homeSwipe() 识别并转交 iOS
-app/src/.../Kernel.java                把面板端口告诉内核（--panel-port）
 ```
+
+App 的 Java 代码只改手势那两处，包名、端口、socket 名都是上游原样。
 
 ---
 
@@ -245,12 +234,12 @@ guest 自己的解析器（经典路径）来答——这正是 `kernel/resolv.c
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
-| `APP_ID` | `dev.idroid.panel` | 换一个包名，和官方版并排装（见上文） |
-| `APP_PORT` | `27042` | 面板链路的端口（音频链路是它 +1） |
-| `APP_LABEL` | `iDroid` | 桌面上的名字 |
-| `APK_NAME` | 自动 | 输出的 APK 文件名 |
+| `APK_NAME` | `idroid-15pro.apk` | 输出的 APK 文件名 |
 | `VERSION_NAME` / `VERSION_CODE` | 从 git 来 | 版本名与版本号 |
 | `KEYSTORE_FILE` | `scripts-15pro/debug.keystore` | 用哪个密钥签名 |
+
+包名、面板端口、GPU 的 socket 名都是上游原样的（`dev.idroid.panel` / `27042` /
+`@dev.idroid.panel.gpu`），构建脚本不再改写它们。
 
 ### 签名
 
@@ -282,14 +271,14 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
   `AndroidManifest.xml` 三个本机构建的部分确实不同
 - ✅ 内核二进制里确实带着本 fork 的解析器（`net.dns1`…`net.dns4`、`resolv.conf`
   字符串在内；官方 v0.2 的内核里没有）
-- ✅ 两个包名都能构建（`dev.idroid.panel` 与 `dev.idroid.panel15`），逐项核对过
-  改写结果：包名、`taskAffinity`、provider 的 `authorities`、面板端口
-  （27042 / 27043）、音频端口（+1）、GPU 的抽象 socket 名
-  （`@dev.idroid.panel.gpu` / `@dev.idroid.panel15.gpu`）
+- ✅ 包名、端口、socket 名与上游一致（`dev.idroid.panel` / 面板 27042 / 音频 27043 /
+  `@dev.idroid.panel.gpu`），构建脚本不再改写源码
 - ✅ 从全新的 clone 构建通过：`git clone` → `fetch-upstream.sh` → `build-apk.sh`
   （`fetch-upstream.sh` 走镜像约 7.5 MB/s，SHA-256 校验通过）
 - ✅ `patches/` 里两个补丁在纯上游基线上 `git apply --check` 干净通过
-- ⏳ **未在真机验证**：三个修复的实际效果待小米 15 Pro 实测
+- ⏳ **未在真机验证**：三个修复的实际效果待小米 15 Pro 实测；`share-root.sh` 的
+  挪文件 + `chown`/`chcon` 走 20 GB 的实际耗时、移交后 SELinux 标签够不够 App
+  读写，也要实测
 
 ---
 

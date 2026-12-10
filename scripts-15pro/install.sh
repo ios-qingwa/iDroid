@@ -3,32 +3,28 @@
 #
 # Installs the patched iDroid on the connected Xiaomi 15 Pro and prepares it.
 #
-# The package this script installs is dev.idroid.panel by default: the same name as the
-# official app's, and so the official one is uninstalled first (Android refuses to install
-# one package over another with a different signature). That takes the iOS system and the
-# downloaded firmware with it: the new package downloads the firmware again (about 11 GB)
-# and prepares it again (about two minutes). To keep both, build with another package name
-# and install that one:
+# The package is dev.idroid.panel: the official app's own name. This build has
+# its own signature, so Android does not let it install over the official one:
+# the official one has to be uninstalled first, and uninstalling takes its data
+# with it - the prepared iOS system (about 20 GB) and the downloaded firmware
+# (about 11 GB).
 #
-#   APP_ID=dev.idroid.panel15 APP_PORT=27043 sh scripts-15pro/build-apk.sh
-#   PKG=dev.idroid.panel15 sh scripts-15pro/install.sh
+# With root those files are put aside before the uninstall and put back after
+# the install, so nothing is downloaded again:
 #
-# and hand the iOS system over with scripts-15pro/share-root.sh (it needs root).
+#   sh scripts-15pro/share-root.sh save      (done here, when root is there)
+#   sh scripts-15pro/share-root.sh restore   (also done here)
+#
+# Without root they are gone, and the new app downloads the firmware again.
 set -e
 cd "$(dirname "$0")/.."
 WS="$(pwd)"
 SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
+export ANDROID_HOME="$SDK"
 ADB="$SDK/platform-tools/adb"
-OFFICIAL=dev.idroid.panel
-PKG="${PKG:-$OFFICIAL}"
-if [ -n "${APK:-}" ]; then
-  :
-elif [ "$PKG" != "$OFFICIAL" ]; then
-  # the build with another package name writes its own file
-  APK="$WS/build/apk/idroid-15pro-$(echo "$PKG" | sed 's/.*\.//').apk"
-else
-  APK="$WS/build/apk/idroid-15pro.apk"
-fi
+PKG=dev.idroid.panel
+APK="${APK:-$WS/build/apk/idroid-15pro.apk}"
+SHARE="$WS/scripts-15pro/share-root.sh"
 
 [ -x "$ADB" ] || { echo "install.sh: no adb at $ADB"; exit 1; }
 [ -f "$APK" ] || { echo "install.sh: no APK at $APK (run scripts-15pro/build-apk.sh first)"; exit 1; }
@@ -37,6 +33,7 @@ DEV="$("$ADB" devices | awk 'NR>1 && $2=="device" {print $1; exit}')"
 [ -n "$DEV" ] || { echo "install.sh: no device. Connect it and turn on USB debugging."; exit 1; }
 echo "install.sh: device $DEV"
 echo "install.sh: the package $PKG"
+echo ""
 
 echo "install.sh: the device's facts"
 "$ADB" -s "$DEV" shell getprop ro.product.model 2>/dev/null | sed 's/^/  model: /'
@@ -51,19 +48,35 @@ for CMD in "device_config put activity_manager max_phantom_processes 2147483647"
 done
 echo ""
 
-if [ "$PKG" = "$OFFICIAL" ]; then
-  echo "install.sh: uninstalling the official package (its system and firmware go with it)"
-  "$ADB" -s "$DEV" uninstall $PKG 2>&1 | sed 's/^/  /' || true
+INSTALLED="$("$ADB" -s "$DEV" shell pm list packages "$PKG" 2>/dev/null | tr -d '\r' | grep -c "^package:$PKG$" || true)"
+if [ "$INSTALLED" -gt 0 ]; then
+  echo "install.sh: the package $PKG is installed; its signature is not this build's,"
+  echo "  so it has to be uninstalled first (that takes its data with it)"
   echo ""
-  echo "  (to keep the official one: build with APP_ID=dev.idroid.panel15 and install that)"
+
+  # put the iOS files somewhere the uninstall does not reach, if that is possible
+  if sh "$SHARE" save; then
+    echo ""
+  else
+    echo "  without root the prepared iOS system and the downloaded firmware are lost,"
+    echo "  and the new app downloads them again (about 11 GB)."
+    echo ""
+  fi
+
+  "$ADB" -s "$DEV" uninstall "$PKG" 2>&1 | sed 's/^/  /' || true
   echo ""
 else
-  echo "install.sh: the official package stays: the two run side by side"
+  echo "install.sh: the package $PKG is not installed yet"
   echo ""
 fi
 
 echo "install.sh: installing the patched package"
-"$ADB" -s "$DEV" install -r "$APK" 2>&1 | sed 's/^/  /'
+"$ADB" -s "$DEV" install "$APK" 2>&1 | sed 's/^/  /'
+
+# give the iOS system back, if it was put aside
+if sh "$SHARE" restore; then
+  echo ""
+fi
 
 cat <<EOF
 
@@ -72,20 +85,8 @@ install.sh: done.
 Next:
   1. Open iDroid on the phone. The first run downloads the firmware (about 11 GB) and
      prepares it (about two minutes). Wait for the iOS Home Screen.
-EOF
-if [ "$PKG" != "$OFFICIAL" ]; then
-  cat <<EOF
-  2. If the official app has already downloaded the firmware and prepared the iOS system,
-     hand them over instead of downloading again (needs root):
-
-       sh scripts-15pro/share-root.sh adopt $PKG
-
-     Do it before opening the app, so it finds the iOS system there and boots it as it is.
-EOF
-fi
-cat <<EOF
-  3. Run scripts-15pro/diagnose.sh: it says whether the GPU's host started (the speed) and what
+  2. Run scripts-15pro/diagnose.sh: it says whether the GPU's host started (the speed) and what
      the guest's stack asked of the network (the connectivity).
-  4. The Home swipe: swipe up from the bottom edge in iOS. If it still leaves to Android,
+  3. The Home swipe: swipe up from the bottom edge in iOS. If it still leaves to Android,
      switch to three-button navigation (Developer options -> navigation mode).
 EOF

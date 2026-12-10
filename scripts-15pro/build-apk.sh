@@ -43,34 +43,13 @@ UPSTREAM_DIR="$WS/upstream"
 # git bash has no zip; this does the same.
 ZIP="python $WS/scripts-15pro/zip.py"
 
-# ---- the package and the port ---------------------------------------------------------
-# The official app and this one have different signatures, so they cannot be one package
-# (Android refuses to install one over the other). For the two to be on the phone at once,
-# this build gets its own package name and its own panel port. Upstream's sources stay
-# untouched: the copy that is compiled is rewritten.
-APP_ID="${APP_ID:-dev.idroid.panel}"
-APP_PORT="${APP_PORT:-27042}"
-APP_LABEL="${APP_LABEL:-iDroid}"
+# ---- the sources ----------------------------------------------------------------------
+# One package: the official app's own name, dev.idroid.panel. This build has its own
+# signature, so it replaces the official app instead of sitting beside it, and the
+# panel's port stays the one the kernel listens on by default.
 SRC="app/src"
 RES="app/res"
 MANIFEST="app/AndroidManifest.xml"
-if [ "$APP_ID" != "dev.idroid.panel" ] || [ "$APP_PORT" != 27042 ] || [ "$APP_LABEL" != "iDroid" ]; then
-  echo "build-apk.sh: the package $APP_ID, the panel port $APP_PORT"
-  rm -rf "$O/src" "$O/res" "$O/AndroidManifest.xml"
-  mkdir -p "$O/src" "$O/res"
-  cp -R app/src/. "$O/src/"
-  cp -R app/res/. "$O/res/"
-  cp "$MANIFEST" "$O/AndroidManifest.xml"
-  # the package name is in the Java files, the manifest and the resources (the shortcut's
-  # target); the port is in PanelLink.java (the audio link is the one after it)
-  find "$O/src" "$O/res" -type f \( -name '*.java' -o -name '*.xml' \) -exec \
-    sed -i "s/dev\.idroid\.panel/$APP_ID/g; s/27042/$APP_PORT/g" {} +
-  sed -i "s/dev\.idroid\.panel/$APP_ID/g; s/27042/$APP_PORT/g; \
-          s/android:label=\"iDroid\"/android:label=\"$APP_LABEL\"/" "$O/AndroidManifest.xml"
-  SRC="$O/src"
-  RES="$O/res"
-  MANIFEST="$O/AndroidManifest.xml"
-fi
 
 # ---- the version ---------------------------------------------------------------------
 # From git, like upstream's build-apk.sh: the last tag's name with what came after it.
@@ -193,9 +172,6 @@ KS="${KEYSTORE_FILE:-$WS/scripts-15pro/debug.keystore}"
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug \
   -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=iDroid 15 Pro debug" >/dev/null 2>&1
 OUT="${APK_NAME:-idroid-15pro.apk}"
-if [ -z "$APK_NAME" ] && [ "$APP_ID" != "dev.idroid.panel" ]; then
-  OUT="idroid-15pro-$(echo "$APP_ID" | sed 's/.*\.//').apk"
-fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
   --out "$O/$OUT" "$O/aligned.apk" 2>/dev/null \
   || "$BT/apksigner.bat" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
