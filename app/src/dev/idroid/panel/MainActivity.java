@@ -22,6 +22,10 @@ public final class MainActivity extends Activity {
     private AudioLink sound;
     private PanelView panel;
     private HomeReady homeReady;
+    /** The volume keys that are held now: both at once is the system's own command. */
+    private boolean volumeUp, volumeDown;
+    /** What the system said about the immersive mode when this window was made. */
+    private String immersiveAtStart = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,6 +53,7 @@ public final class MainActivity extends Activity {
         else if (android.os.Build.VERSION.SDK_INT >= 33) takeBack();
         if (savedInstanceState == null) Installer.handle(this, getIntent());  // IPA files (InstallActivity)
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
+        immersiveAtStart = Immersive.state(this);
     }
 
     @Override
@@ -123,6 +128,12 @@ public final class MainActivity extends Activity {
             case KeyEvent.KEYCODE_VOLUME_DOWN: usage = PanelLink.USAGE_VOLUME_DOWN; break;
             default: return super.dispatchKeyEvent(e);
         }
+        // Both volume keys at once is the system's own command to enter or leave the
+        // immersive mode (the bars stay away then). The system reads that before the app
+        // sees the keys, so the app only keeps them from iOS while both are held.
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (usage == PanelLink.USAGE_VOLUME_UP) volumeUp = down; else volumeDown = down;
+        if (volumeUp && volumeDown) return true;
         if (e.getRepeatCount() == 0 && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP))
             link.key(usage, e.getAction() == KeyEvent.ACTION_DOWN);
         return true;
@@ -212,6 +223,14 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        String now = Immersive.state(this);
+        if (!now.equals(immersiveAtStart)) {
+            // The settings changed the immersive mode: the window is made again, so that
+            // the system applies its new policy to it.
+            immersiveAtStart = now;
+            recreate();
+            return;
+        }
         if (panel != null) panel.refit();  // the settings may have changed how the picture goes
         excludeBottom();
     }
