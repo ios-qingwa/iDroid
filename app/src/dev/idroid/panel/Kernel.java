@@ -48,6 +48,12 @@ final class Kernel {
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
+        // The panel's port: the app is the client of it, the kernel the server. Two builds of
+        // this app can be on one phone (this fork's and the official one), so the port has to
+        // be the app's own; the kernel's default is the same number. A later --panel-port in
+        // ikernel.args still wins.
+        cmd.add("--panel-port");
+        cmd.add(Integer.toString(PanelLink.PORT));
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
         cmd.addAll(Gpu.start(c, home));  // hardware rendering, where the GPU's host starts
         cmd.addAll(lines(new File(home, "ikernel.args")));
