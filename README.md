@@ -236,12 +236,16 @@ Adreno 830 需要的。之前这个 fork 用的是 v0.2 的包，拿不到这些
 
 | 变量 | 默认 | 作用 |
 |---|---|---|
-| `APK_NAME` | `idroid-15pro.apk` | 输出的 APK 文件名 |
+| `APK_NAME` | `idroid-15pro-<版本>.apk` | 输出的 APK 文件名（默认带版本号） |
 | `VERSION_NAME` / `VERSION_CODE` | 从 git 来 | 版本名与版本号 |
 | `KEYSTORE_FILE` | `scripts-15pro/debug.keystore` | 用哪个密钥签名 |
 
 包名、面板端口、GPU 的 socket 名都是上游原样的（`dev.idroid.panel` / `27042` /
 `@dev.idroid.panel.gpu`），构建脚本不再改写它们。
+
+**输出的文件名带版本号**：`idroid-15pro-0.3-12-gfa76a67.apk`——上游的版本、之后跟了
+多少个 commit、以及是哪个 commit 编的。这样几个包可以摆在一起而认得出哪个是哪个；
+`install.sh` 默认装 `build/apk/` 里最新的那一个。
 
 ### 签名
 

@@ -175,7 +175,10 @@ mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 KS="${KEYSTORE_FILE:-$WS/scripts-15pro/debug.keystore}"
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug \
   -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=iDroid 15 Pro debug" >/dev/null 2>&1
-OUT="${APK_NAME:-idroid-15pro.apk}"
+# The file's name carries the version, so a few of them can sit side by side and tell
+# each other apart: idroid-15pro-0.3-12-gfa76a67.apk (the upstream version, what came
+# after it, and the commit it was built from).
+OUT="${APK_NAME:-idroid-15pro-${VERSION_NAME}.apk}"
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
   --out "$O/$OUT" "$O/aligned.apk" 2>/dev/null \
   || "$BT/apksigner.bat" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \

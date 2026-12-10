@@ -92,9 +92,11 @@ jobs:
           sh scripts-15pro/build-apk.sh | tee build/apk.log
           # every part has to be in it: build-apk.sh says so when one is missing
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
-          NAME=iDroid-15pro-$(git rev-parse --short HEAD)
+          # the built package carries the version in its name; the artifact is named after it
+          APK=$(ls -t build/apk/idroid-15pro-*.apk | head -1)
+          NAME=$(basename "$APK" .apk)
           [[ "$GITHUB_REF" == refs/tags/* ]] && NAME=iDroid-15pro-${GITHUB_REF_NAME#v}
-          mkdir -p out && cp build/apk/idroid-15pro.apk "out/$NAME.apk"
+          mkdir -p out && cp "$APK" "out/$NAME.apk"
           (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
 

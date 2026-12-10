@@ -23,11 +23,20 @@ SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
 export ANDROID_HOME="$SDK"
 ADB="$SDK/platform-tools/adb"
 PKG=dev.idroid.panel
-APK="${APK:-$WS/build/apk/idroid-15pro.apk}"
+# The built package carries the version in its name (idroid-15pro-<version>.apk);
+# without a name of its own, the newest one is the one to install.
+if [ -z "${APK:-}" ]; then
+  APK="$(ls -t "$WS"/build/apk/idroid-15pro-*.apk 2>/dev/null | head -1)"
+fi
+APK="${APK:-}"
 SHARE="$WS/scripts-15pro/share-root.sh"
 
 [ -x "$ADB" ] || { echo "install.sh: no adb at $ADB"; exit 1; }
-[ -f "$APK" ] || { echo "install.sh: no APK at $APK (run scripts-15pro/build-apk.sh first)"; exit 1; }
+if [ -z "$APK" ] || [ ! -f "$APK" ]; then
+  echo "install.sh: no package to install (run scripts-15pro/build-apk.sh first)"
+  exit 1
+fi
+echo "install.sh: the package $(basename "$APK")"
 
 DEV="$("$ADB" devices | awk 'NR>1 && $2=="device" {print $1; exit}')"
 [ -n "$DEV" ] || { echo "install.sh: no device. Connect it and turn on USB debugging."; exit 1; }
