@@ -4,9 +4,12 @@ package dev.idroid.panel;
 
 /**
  * What a Mach-O executable is that iOS will not take: no 64-bit ARM code (this iOS runs on
- * arm64 only), encrypted by the App Store (nothing here can decrypt it), or without a
- * signature (dyld refuses to run an unsigned binary, so the app would install and never
- * start). The head of the file is enough to tell: the header and its load commands.
+ * arm64 only), or encrypted by the App Store (nothing here can decrypt it). The head of
+ * the file is enough to tell: the header and its load commands.
+ *
+ * A signature is not asked for: the kernel reports every executable of the guest as a
+ * validated platform binary (kernel/codesign.cpp), so dyld does not check it, and the
+ * installer in iOS does not look at it either (guest/installer/idroid-installd.m).
  *
  * The numbers are the ones of Apple's headers (mach-o/loader.h).
  */
@@ -19,7 +22,6 @@ final class MachO {
     /** The 64-bit Mach-O's magic (little-endian). */
     private static final int MH_MAGIC_64 = 0xfeedfacf;
     private static final int CPU_TYPE_ARM64 = 0x0100000c;
-    private static final int LC_CODE_SIGNATURE = 0x1d;
     private static final int LC_ENCRYPTION_INFO_64 = 0x2c;
     private static final int MACH_HEADER_64_SIZE = 32;
     private static final int FAT_ARCH_SIZE = 20;
@@ -60,17 +62,15 @@ final class MachO {
         int at = base + MACH_HEADER_64_SIZE;
         int end = at + le(b, base + 20);
         if (end > b.length) return 0;  // the head is short of the load commands: say nothing
-        boolean signed = false;
         for (int i = 0; i < ncmds; i++) {
             if (at + 8 > end) return 0;  // the commands do not fit where the header says: say nothing
             int cmd = le(b, at), size = le(b, at + 4);
             if (size < 8) return 0;
             if (cmd == LC_ENCRYPTION_INFO_64 && at + 20 <= b.length && le(b, at + 16) != 0)
                 return R.string.ipa_encrypted;
-            if (cmd == LC_CODE_SIGNATURE) signed = true;
             at += size;
         }
-        return signed ? 0 : R.string.ipa_unsigned;
+        return 0;  // a signature is not needed here: the kernel does not check it
     }
 
     /** A little-endian 32-bit number at `at`. */

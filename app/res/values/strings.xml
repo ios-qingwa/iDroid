@@ -118,7 +118,6 @@
     <string name="ipa_read_failed">Could not read %1$s.</string>
     <string name="ipa_no_arm64">No 64-bit ARM code in %1$s: this iOS runs on arm64 only.</string>
     <string name="ipa_encrypted">%1$s is encrypted by the App Store. Only decrypted IPA files can be installed.</string>
-    <string name="ipa_unsigned">%1$s has no signature: iOS will not run it. Sign it again (codesign -s - --force --deep).</string>
     <string name="ipa_installed">%1$s is installed in iOS.</string>
     <string name="ipa_guest_says">iOS says: %1$s</string>
 
@@ -150,8 +149,8 @@
     <string name="settings_install_apps">Install apps</string>
     <string name="settings_install_apps_detail">The IPA files of a folder, one tap each</string>
     <string name="install_title">Install apps</string>
-    <string name="install_trollstore">TrollStore installs apps without a computer, but it needs a bug in the way the system checks certificates. That bug is in iOS 15.0 to 16.6.1 and 17.0 only. This system is iOS 27.2.1: there is no way in, so there is no TrollStore here. What there is, is the installer of iDroid, below.</string>
-    <string name="install_what">An IPA file that the App Store encrypted cannot be installed: nothing here can decrypt it. Use an IPA that is not encrypted: one built with the Sign to Run Locally of Xcode, or one that has been decrypted.</string>
+    <string name="install_trollstore">TrollStore needs a bug in the way the system checks certificates, and that bug, in CoreTrust, is in iOS 15.0 to 16.6.1 and 17.0 only. This system is iOS 27.2.1, so there is no TrollStore here. The rest of what TrollStore does - installing an app for good, without a computer - is what iDroid does as well, and no signature is needed here.</string>
+    <string name="install_what">An IPA file that the App Store encrypted cannot be installed: nothing here can decrypt it. Use an IPA that is not encrypted: one built with the Sign to Run Locally of Xcode, or one that has been decrypted. A signature is not needed: iDroid does not check it.</string>
     <string name="install_folder">Choose a folder</string>
     <string name="install_no_folder">No folder chosen yet</string>
     <string name="install_one_file">Choose an IPA file</string>

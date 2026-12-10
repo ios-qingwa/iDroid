@@ -194,19 +194,33 @@ iOS 画在自己屏幕的形状上（1170×2532，iPhone 14 的面板），手�
 
 iOS 27 的 LaunchServices 只给 `installd` 注册 App，而 `installd` 会检查签名。上游在 iOS 里放了一个安装守护进程（`guest/installer/idroid-installd.m`）绕过它：把 App 放进 containermanagerd 的容器，给它数据容器，再让 LaunchServices 重建数据库（它会报告自己容器里的包，于是那个 App 就注册成用户 App 了）。
 
-所以能被装进去的包要满足三条：
+所以能被装进去的包要满足两条：
 
 | 要求 | 不满足会怎样 |
 | --- | --- |
 | **没被 App Store 加密**（FairPlay） | 装不进去：这个 iOS 里没有解密的东西 |
 | **arm64** | 装不进去：这个 iOS 只跑 arm64 |
-| **有签名**（ad-hoc 就行：`codesign -s - --force --deep`） | 装得进去但**不会启动**：dyld 不运行没有签名的二进制 |
 
-本 fork 在**安卓这一侧**就查这三样（`MachO.java`：读 Mach-O 头和 load commands），装之前先说清楚是哪种问题；装完把 iOS 那边的原因也从日志里读出来提示（`Installer.watchGuest`）。不用等 iOS 弹一个「无法安装」。
+**签名不需要**。这不是猜的：guest 的内核对**每一个**可执行文件都报「已验证的平台二进制」
+（`kernel/codesign.cpp` 的 `csops`，CS_VALID / CS_PLATFORM_BINARY / CS_SIGNED 全开），
+dyld 因此跳过它自己的签名校验；上游那个安装守护进程也只看架构和 FairPlay，不看签名。
+（早先本 fork 的预检把「没签名」也当成拦路虎，那是多余的，已经去掉。）
 
-**关于「一键安装巨魔」（TrollStore）**：**在这个 iOS 上做不到**。TrollStore 靠的是 CoreTrust 那个签名校验的漏洞（CVE-2022-26766），只存在于 iOS 15.0–16.6.1 和 17.0；这里的固件是 **iOS 27.2.1**，漏洞早补上了。同理 App Store 下载的 App 也装不了——那是 FairPlay 加密，不是签名问题。
+本 fork 在**安卓这一侧**就查那两条（`MachO.java`：读 Mach-O 头和 load commands），装之前先说清楚是哪种问题；装完把 iOS 那边的原因也从日志里读出来提示（`Installer.watchGuest`）。不用等 iOS 弹一个「无法安装」。
 
-能装的是**自己构建的、未加密的 IPA**：Xcode 里 Build 时把 Signing 选成 "Sign to Run Locally"（ad-hoc 签名），然后在设置里点「安装 IPA 文件」选它。
+**关于「一键安装巨魔」（TrollStore）**：
+
+- **巨魔真正替你做的事，iDroid 里已经有了**：把 App 永久装进去、绕过 `installd`、注册进
+  LaunchServices —— 这就是上游那个安装守护进程（`guest/installer/idroid-installd.m`）在做的事。
+- **巨魔靠的那个漏洞在用户态**：CoreTrust.framework 的签名校验 bug（CVE-2022-26766），
+  只存在于 iOS 15.0–16.6.1 和 17.0。iDroid 跑的**正是官方的 iOS 27.2.1 用户态**
+  （CoreTrust、dyld 都是真的，只把内核换成了我们的），那个 bug 在 27.2.1 里已经补掉了。
+  所以这里**没有**巨魔可用 —— 但也**不需要**它，因为 iDroid 本来就不查签名。
+- **剩下的唯一拦路虎是 FairPlay**：App Store 的包，代码页是用 SEP（安全隔区）里的密钥
+  加密的，iDroid 没有 SEP，解不开。这和签名是两回事：**巨魔也不解密**，它只管签名。
+
+能装的是**未加密的 IPA**：Xcode 里 Build 时把 Signing 选成 "Sign to Run Locally" 自己构建的，
+从越狱机器上导出的脱壳包，或者第三方站点的未加密版。
 
 **本 fork 给的替代**：设置里新增「**安装应用**」页——选一个文件夹（比如「下载」），里面所有 `.ipa` 会列出来，**点一下就装进 iOS**，不用每次都走文件选择器。同一页把巨魔为什么不行、什么样的包能装写在明面上。
 
