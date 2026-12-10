@@ -27,8 +27,7 @@ import java.util.zip.ZipFile;
  * of) and libreims_vgpu_compile.so (the library's shader compile helper). iOS's side, the
  * Metal bundle, is among the package's assets and goes into the root at every boot, so
  * the two ends are always of one build.
- */
-final class Gpu {
+ */final class Gpu {
     private static final String TAG = "iDroid";
     /** The host's socket, in the abstract namespace: this app's processes alone may connect. */
     private static final String SOCKET = "@dev.idroid.panel.gpu";
@@ -129,18 +128,39 @@ final class Gpu {
         // use it on this phone (iOS's own Settings opens and hangs, and cannot be scrolled).
         // The in-place attachment reads (gpu/patches/metal2vulkan.patch) are in the v0.3
         // binaries, and the picture comes out right, but the freeze is there all the same.
+        // The settings may have it the other way (Gpu.swiftuiOnGpu), for a boot to try.
         Collections.addAll(o, "--gpu", SOCKET, "--gpu-not", "cameracaptured",
                 "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
                 "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
-                "--guest-env", "RB_DISABLE_GPU=1",
                 "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
+        if (!swiftuiOnGpu(c)) Collections.addAll(o, "--guest-env", "RB_DISABLE_GPU=1");
         // iOS draws as often as this screen refreshes at its fastest.
         float fastest = 0;
         Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         if (d != null) for (Display.Mode m : d.getSupportedModes()) fastest = Math.max(fastest, m.getRefreshRate());
         if (Math.round(fastest) > 60) Collections.addAll(o, "--refresh", String.valueOf(Math.round(fastest)));
         return o;
+    }
+
+    private static final String PREFS = "panel";
+    private static final String KEY_SWIFTUI = "swiftui-gpu";
+
+    /**
+     * Whether SwiftUI's RenderBox draws with the GPU (RB_DISABLE_GPU is not given). It is
+     * off: with it on, iOS's own Settings opens and hangs on this phone, and cannot be
+     * scrolled. The settings may turn it on, for a boot to see what it does.
+     */
+    static boolean swiftuiOnGpu(Context c) {
+        try {
+            return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SWIFTUI, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    static void setSwiftuiOnGpu(Context c, boolean on) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SWIFTUI, on).apply();
     }
 
     /** The bundle's files out of the package into `to`, where they differ. */

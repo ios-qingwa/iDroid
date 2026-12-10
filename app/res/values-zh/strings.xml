@@ -141,6 +141,13 @@
     <string name="settings_install_ipa">安装 IPA 文件</string>
     <string name="settings_install_ipa_detail">选择一个 App 安装包，装进 iOS</string>
     <string name="ipa_no_picker">这台设备上没有文件选择器。</string>
+    <string name="settings_swiftui">SwiftUI 用 GPU 绘制</string>
+    <string name="swiftui_gpu_on">开（实验：部分 App 会卡住）</string>
+    <string name="swiftui_gpu_off">关（SwiftUI 用处理器绘制）</string>
+    <string name="swiftui_restart_needed">重启 iOS 后生效。</string>
+    <string name="settings_restart">重启 iOS</string>
+    <string name="settings_restart_detail">结束当前系统，回到面板会按现在的设置重新启动</string>
+    <string name="restart_ios_done">iOS 正在结束，回到面板后会重新启动。</string>
     <string name="feedback_template">**发生了什么**\n\n\n**之前做了什么**\n\n\n**期望的结果**\n\n\n**日志**：在 iDroid 的设置里点“分享日志”，把得到的 ZIP 文件拖到这里作为附件。\n\n**设备信息**（由 iDroid %1$s 填写）\n\n%2$s</string>
     <string name="about_body">iDroid 在一个 Android App 里运行 iPhone 的系统 iOS，直接跑在这台设备的处理器上。</string>
     <string name="about_site">网站</string>

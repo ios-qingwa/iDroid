@@ -47,7 +47,7 @@ public final class SettingsActivity extends Activity {
     private TextView back, title;
     private LinearLayout body;
     private ScrollView scroll;
-    private TextView updateDetail, logsDetail, fitDetail;
+    private TextView updateDetail, logsDetail, fitDetail, swiftuiDetail;
     private boolean checking, collecting;
 
     @Override
@@ -147,6 +147,9 @@ public final class SettingsActivity extends Activity {
         fitDetail = row(g, getString(R.string.settings_display), fitLabel(), v -> cycleFit());
         row(g, getString(R.string.settings_install_ipa), getString(R.string.settings_install_ipa_detail), v -> pickIpa());
         g = group(null);
+        swiftuiDetail = row(g, getString(R.string.settings_swiftui), swiftuiLabel(), v -> cycleSwiftui());
+        row(g, getString(R.string.settings_restart), getString(R.string.settings_restart_detail), v -> restartIos());
+        g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);
@@ -191,6 +194,30 @@ public final class SettingsActivity extends Activity {
         mode = mode == PanelFit.FILL ? PanelFit.STRETCH : mode == PanelFit.STRETCH ? PanelFit.FIT : PanelFit.FILL;
         PanelFit.set(this, mode);
         if (fitDetail != null) fitDetail.setText(fitLabel());
+    }
+
+    /** Whether SwiftUI's RenderBox draws with the GPU, and the row's line says which it is. */
+    private String swiftuiLabel() {
+        return getString(Gpu.swiftuiOnGpu(this) ? R.string.swiftui_gpu_on : R.string.swiftui_gpu_off);
+    }
+
+    /** The other way round, and a word that it takes a boot to see it. */
+    private void cycleSwiftui() {
+        boolean on = !Gpu.swiftuiOnGpu(this);
+        Gpu.setSwiftuiOnGpu(this, on);
+        if (swiftuiDetail != null) swiftuiDetail.setText(swiftuiLabel());
+        android.widget.Toast.makeText(this, R.string.swiftui_restart_needed, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    /**
+     * Ends iOS: the panel's boot starts it anew, with the settings as they are now. The
+     * walk over the processes takes a while as the app's user, so it is on a thread of its own.
+     */
+    private void restartIos() {
+        android.widget.Toast.makeText(this, R.string.restart_ios_done, android.widget.Toast.LENGTH_LONG).show();
+        new Thread(() -> {
+            Kernel.shutdown();
+        }, "restart-ios").start();
     }
 
     private void about() {

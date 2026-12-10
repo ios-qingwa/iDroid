@@ -143,6 +143,13 @@
     <string name="settings_install_ipa">Install an IPA file</string>
     <string name="settings_install_ipa_detail">An app file to install in iOS</string>
     <string name="ipa_no_picker">No file picker on this device.</string>
+    <string name="settings_swiftui">SwiftUI on the GPU</string>
+    <string name="swiftui_gpu_on">On (experimental: some apps freeze)</string>
+    <string name="swiftui_gpu_off">Off (SwiftUI draws on the processor)</string>
+    <string name="swiftui_restart_needed">Restart iOS for this to take effect.</string>
+    <string name="settings_restart">Restart iOS</string>
+    <string name="settings_restart_detail">Ends it; it starts again with the settings as they are</string>
+    <string name="restart_ios_done">iOS is ending. It starts again when the panel comes back.</string>
     <string name="feedback_template">**What happened**\n\n\n**What you did before it**\n\n\n**What you expected**\n\n\n**Logs**: in iDroid\'s Settings, Share logs; attach the ZIP file here (drag it in).\n\n**Device** (filled in by iDroid %1$s)\n\n%2$s</string>
     <string name="about_body">iDroid runs the system of an iPhone, iOS, inside an Android app, directly on this device\'s processor.</string>
     <string name="about_site">Website</string>

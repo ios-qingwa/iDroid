@@ -130,10 +130,38 @@ Android 的手势导航把「从底边上滑」判给自己的 Home，系统手�
 
 **本 fork 的修复**：
 
-- `MainActivity.excludeBottom()` —— 用 `setSystemGestureExclusionRects` 把屏幕底部 72px 从系统手势中排除，让 App 先收到触摸
-- `PanelView.homeSwipe()` —— 识别底边上滑（起始在底部 72px 内、上滑超过 220px、横向偏移不超过 80px），合成 iOS 的边缘手势交给 iOS：手指从底边进入再向上移动，这正是 iOS 区分「Home 上滑」和其它触摸的方式
+- `MainActivity.excludeBottom()` —— 用 `setSystemGestureExclusionRects` 把屏幕底部一条 **72dp** 宽的带子从系统手势中排除，让 App 先收到触摸（原来只有 72 **像素**，在 1440×3200 的屏上只有 19dp，盖不住小米的手势条）
+- `PanelView.homeSwipe()` —— 识别底边上滑（起始在底部 72dp 内、上滑超过 60dp、横向偏移不超过 24dp），合成 iOS 的边缘手势交给 iOS：手指从底边进入再向上移动，这正是 iOS 区分「Home 上滑」和其它触摸的方式
 
 **如果仍然不行**：Android 的手势排除有系统上限（底部区域不可完全排除）。改用三键导航（开发者选项 → 导航模式），底部没有手势条，iOS 就能收到完整的上滑。
+
+### 2b. 画面填满屏幕
+
+iOS 画在自己屏幕的形状上（1170×2532，iPhone 14 的面板），手机的屏不是这个形状，于是画面比屏小，上下各留一条黑边（1440×3200 的屏上是上 43px、下 42px），画面再放大 1.23 倍——看起来发软。
+
+内核里那个写死的面板尺寸（`kernel/iokit.cpp` 的 `kPanelWidth/kPanelHeight/kPanelPpi`）不能改：iOS 的缩放倍数由它决定（3 倍），改成别的尺寸 iOS 的整套 UI 比例就变了。
+
+所以改在 App 这一侧（`PanelView.layoutScreen()`）：画面按设置铺满整屏，三种方式：
+
+| 设置 | 做法 | 结果 |
+| --- | --- | --- |
+| **拉伸铺满**（默认） | 画面拉到整屏大小 | 无黑边；横向被拉宽 2.7% |
+| 填满屏幕（裁掉边缘） | 等比放大到盖住整屏 | 无黑边、无变形；左右各裁掉约 19px |
+| 居中适应（留黑边） | 原来的做法 | 上下黑边 |
+
+触摸坐标用的是同一个矩形，所以手指落在哪、iOS 看到的就是哪，三种方式都对。
+
+### 2c. 设置页在哪
+
+上游把设置放在**长按桌面图标**的菜单里（`res/xml/shortcuts.xml`），很容易找不到。本 fork 加了一个**桌面上的「设置」图标**（`AndroidManifest.xml` 里的 `activity-alias`），一点就开。
+
+设置里现在有：
+
+- **画面填充方式** —— 上面那三种
+- **安装 IPA 文件** —— 选一个 `.ipa` 装进 iOS（上游只支持从文件管理器分享过来）
+- **SwiftUI 用 GPU 绘制** —— 实验开关，默认关（见下面第 3 节）
+- **重启 iOS** —— 结束当前系统；回到面板时按现在的设置重新启动（改了上面这些都要重启才生效）
+
 
 ### 3. 卡顿：先确认 GPU 渲染有没有启动
 
@@ -160,6 +188,14 @@ sh scripts-15pro/diagnose.sh
    源码并打上 `gpu/patches/` 里的补丁；**需要 Rust nightly 和 iOS SDK**）。
 2. **临时缓解**：在 App 数据目录放一个 `no-gpu` 文件（强制 CPU 渲染），并用 `files/ikernel.args` 里的 `--refresh 30` 降低刷新压力。
 
+**在这台小米 15 Pro 上实测到的（2026-12-10）**：
+
+- GPU 路径**是通的**：`gpu-host.log` 里 `backboardd` 一直在提交 render pass，一秒 90 帧上下、每帧 80 多次 draw，还有 compute dispatch；画面直接进手机的 GPU，不拷贝。
+- 「感觉没调用显卡驱动」多半是两件事造成的：画面是从 1170×2532 放大到 1440×3200 的（1.23 倍，看着发软），以及 **SwiftUI 的 RenderBox 默认被上游关在 CPU 上**（`RB_DISABLE_GPU=1`）。
+- 把 `RB_DISABLE_GPU=1` 去掉试过一次：SwiftUI 真的上了 GPU（多了一个 `WidgetRenderer_` 客户端），但 **iOS 自己的「设置」App 打开就卡住、划不动**。所以默认还是按上游关着，设置里留了一个实验开关（要重启 iOS 才生效）。
+- iOS 里的「设置」划不动，多半不止一个原因：上游用户也报告过 iOS 里的滑动手势不灵（[HN 上的转述](https://thesunreport.com/article/open-source-idroid-project-boots-ios-27-2-1-on-android-564534)）；另外这台手机当时内存很紧（11GB 里只剩 175MB 可用、swap 用了 5GB），iOS 分页内存不够时 App 就会卡住。**先把其它 App 关掉释放内存**再试。
+- guest 里有个 `PerfPowerServices` 守护进程一直占满一核（上游的 shim 没有它要的服务，它就空转），这是上游的问题，本 fork 没动它。
+
 ---
 
 ## 目录结构
@@ -183,11 +219,18 @@ kernel/resolv.cpp                      新增：把手机的 DNS 服务器写进
 kernel/resolv.h                        新增：接口声明
 kernel/main.cpp                        启动时写 resolv.conf
 CMakeLists.txt                         加入 resolv.cpp
-app/src/.../MainActivity.java          excludeBottom() 手势排除区
-app/src/.../PanelView.java             homeSwipe() 识别并转交 iOS
+app/src/.../MainActivity.java          excludeBottom() 手势排除区（按 dp）
+app/src/.../PanelView.java             homeSwipe() 识别并转交 iOS；画面按设置铺满屏幕
+app/src/.../PanelFit.java              新增：画面填充方式（拉伸/裁切/适应）
+app/src/.../SettingsActivity.java      设置页：填充方式、装 IPA、SwiftUI GPU 开关、重启 iOS
+app/src/.../Installer.java             安装单个 IPA 的入口
+app/src/.../Gpu.java                   SwiftUI 用不用 GPU 的开关（默认关，同上游）
+app/AndroidManifest.xml                桌面上多一个「设置」图标（activity-alias）
+app/res/values/strings.xml             新文案
+app/res/values-zh/strings.xml          新文案（中文）
 ```
 
-App 的 Java 代码只改手势那两处，包名、端口、socket 名都是上游原样。
+App 的 Java 代码只改上面这些，包名、端口、socket 名都是上游原样。
 
 ---
 
