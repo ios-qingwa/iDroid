@@ -162,6 +162,24 @@ iOS 画在自己屏幕的形状上（1170×2532，iPhone 14 的面板），手�
 - **SwiftUI 用 GPU 绘制** —— 实验开关，默认关（见下面第 3 节）
 - **重启 iOS** —— 结束当前系统；回到面板时按现在的设置重新启动（改了上面这些都要重启才生效）
 
+### 2d. 装 IPA 要什么样的包
+
+iOS 27 的 LaunchServices 只给 `installd` 注册 App，而 `installd` 会检查签名。上游在 iOS 里放了一个安装守护进程（`guest/installer/idroid-installd.m`）绕过它：把 App 放进 containermanagerd 的容器，给它数据容器，再让 LaunchServices 重建数据库（它会报告自己容器里的包，于是那个 App 就注册成用户 App 了）。
+
+所以能被装进去的包要满足三条：
+
+| 要求 | 不满足会怎样 |
+| --- | --- |
+| **没被 App Store 加密**（FairPlay） | 装不进去：这个 iOS 里没有解密的东西 |
+| **arm64** | 装不进去：这个 iOS 只跑 arm64 |
+| **有签名**（ad-hoc 就行：`codesign -s - --force --deep`） | 装得进去但**不会启动**：dyld 不运行没有签名的二进制 |
+
+本 fork 在**安卓这一侧**就查这三样（`MachO.java`：读 Mach-O 头和 load commands），装之前先说清楚是哪种问题；装完把 iOS 那边的原因也从日志里读出来提示（`Installer.watchGuest`）。不用等 iOS 弹一个「无法安装」。
+
+**关于「一键安装巨魔」（TrollStore）**：**在这个 iOS 上做不到**。TrollStore 靠的是 CoreTrust 那个签名校验的漏洞（CVE-2022-26766），只存在于 iOS 15.0–16.6.1 和 17.0；这里的固件是 **iOS 27.2.1**，漏洞早补上了。同理 App Store 下载的 App 也装不了——那是 FairPlay 加密，不是签名问题。
+
+能装的是**自己构建的、未加密的 IPA**：Xcode 里 Build 时把 Signing 选成 "Sign to Run Locally"（ad-hoc 签名），然后在设置里点「安装 IPA 文件」选它。
+
 
 ### 3. 卡顿：先确认 GPU 渲染有没有启动
 

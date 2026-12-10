@@ -89,10 +89,12 @@ final class Installer {
                 toast(c, c.getString(R.string.ipa_no_space, Setup.bytes(size * 2), Setup.bytes(free)));
                 return;
             }
-            int found = unpack(c, uri, part);
+            int[] why = {0};
+            int found = unpack(c, uri, part, why);
             if (found != 0) {
                 deleteAll(part);
-                toast(c, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name));
+                if (found == 2) toast(c, c.getString(why[0], name));
+                else toast(c, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name));
                 return;
             }
             if (!part.renameTo(new File(inbox, entry))) throw new IOException("cannot rename " + part);
@@ -103,10 +105,80 @@ final class Installer {
             return;
         }
         wake(new File(inbox, ".wake"));
+        watchGuest(c, name);  // what iOS makes of it is said in its log
     }
 
-    /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it. */
-    private static int unpack(Context c, Uri uri, File to) throws IOException {
+    /**
+     * What iOS made of the app: the installer daemon in it says so in its log (the app is
+     * installed, or why it is not). The log is the app's own (files/ikernel.log), so the line
+     * can be read and shown here too.
+     */
+    private static void watchGuest(Context c, String name) {
+        new Thread(() -> {
+            File log = new File(Kernel.home(c), "ikernel.log");
+            long from = log.length();
+            long until = android.os.SystemClock.uptimeMillis() + 180000;
+            while (android.os.SystemClock.uptimeMillis() < until) {
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                long to = log.length();
+                if (to <= from) continue;
+                String text = read(log, from, to);
+                from = to;
+                for (String line : text.split("\n")) {
+                    if (line.contains("Cannot install")) {
+                        toast(c, c.getString(R.string.ipa_guest_says, line.trim()));
+                        return;
+                    }
+                    if (line.contains("installed, LaunchServices rebuilt")) {
+                        toast(c, c.getString(R.string.ipa_installed, name));
+                        return;
+                    }
+                }
+            }
+        }, "guest-says").start();
+    }
+
+    /** The bytes of the file from `from` to `to`. */
+    private static String read(File f, long from, long to) {
+        try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r")) {
+            int n = (int) Math.min(to - from, 1 << 16);
+            byte[] b = new byte[n];
+            r.seek(from);
+            r.readFully(b);
+            return new String(b, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /**
+     * The head of the entry, when it is a file right in the .app folder (the app's own
+     * executable is one; the frameworks and resources are in folders below it): null for
+     * everything else, and then nothing of the entry is read. What is read is consumed, so
+     * the caller writes it out before the rest of the entry.
+     */
+    private static byte[] readHead(ZipInputStream zip, String name) throws IOException {
+        String rest = name.substring("Payload/".length());
+        int first = rest.indexOf('/');
+        if (first < 0 || rest.indexOf('/', first + 1) >= 0) return null;
+        byte[] head = new byte[MachO.HEAD_BYTES];
+        int n = 0;
+        while (n < head.length) {
+            int r = zip.read(head, n, head.length - n);
+            if (r <= 0) break;
+            n += r;
+        }
+        if (n < 8) return null;
+        byte[] out = new byte[n];
+        System.arraycopy(head, 0, out, 0, n);
+        return out;
+    }
+
+    /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it; 2: an app iOS cannot take. */    private static int unpack(Context c, Uri uri, File to, int[] why) throws IOException {
         try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("no stream");
             ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw, 1 << 16));
@@ -124,6 +196,19 @@ final class Installer {
                 }
                 f.getParentFile().mkdirs();
                 try (OutputStream out = new FileOutputStream(f)) {
+                    // The app's own executable (the file right in the .app folder) is looked at
+                    // on the way: what iOS cannot take of it is said before anything is sent.
+                    byte[] head = readHead(zip, e.getName());
+                    if (head != null) {
+                        out.write(head, 0, head.length);
+                        if (MachO.isMachO(head)) {
+                            int problem = MachO.problem(head);
+                            if (problem != 0) {
+                                why[0] = problem;
+                                return 2;
+                            }
+                        }
+                    }
                     for (int n; (n = zip.read(buf)) > 0; ) out.write(buf, 0, n);
                 }
             }

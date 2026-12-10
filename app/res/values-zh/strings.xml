@@ -114,6 +114,11 @@
     <string name="ipa_no_ios">请先在 iDroid 中完成 iOS 的设置。</string>
     <string name="ipa_no_space">存储空间不足：需要 %1$s，可用 %2$s。</string>
     <string name="ipa_read_failed">无法读取 %1$s。</string>
+    <string name="ipa_no_arm64">%1$s 里没有 arm64 的代码，这个 iOS 只跑 arm64。</string>
+    <string name="ipa_encrypted">%1$s 被 App Store 加密了，装不进去；只能用解密后的 IPA。</string>
+    <string name="ipa_unsigned">%1$s 没有签名，iOS 不会运行它；请重新签名（codesign -s - --force --deep）。</string>
+    <string name="ipa_installed">%1$s 已经装进 iOS 了。</string>
+    <string name="ipa_guest_says">iOS 说：%1$s</string>
 
     <string name="local_open">打开本地 IPSW</string>
     <string name="local_install">正在从本地 IPSW 准备系统</string>
