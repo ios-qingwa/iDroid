@@ -183,4 +183,10 @@ public final class MainActivity extends Activity {
         panel.setLink(link);
         super.onStop();
     }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (panel != null) panel.refit();  // the settings may have changed how the picture goes
+    }
 }

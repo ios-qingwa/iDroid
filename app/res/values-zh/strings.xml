@@ -133,6 +133,11 @@
     <string name="logs_failed">收集日志失败：%1$s</string>
     <string name="settings_about">关于</string>
     <string name="settings_licenses">开源许可</string>
+    <!-- How the picture iOS draws is put on the screen. -->
+    <string name="settings_display">画面填充方式</string>
+    <string name="display_fill">填满屏幕（裁掉边缘）</string>
+    <string name="display_stretch">拉伸铺满</string>
+    <string name="display_fit">居中适应（留黑边）</string>
     <string name="feedback_template">**发生了什么**\n\n\n**之前做了什么**\n\n\n**期望的结果**\n\n\n**日志**：在 iDroid 的设置里点“分享日志”，把得到的 ZIP 文件拖到这里作为附件。\n\n**设备信息**（由 iDroid %1$s 填写）\n\n%2$s</string>
     <string name="about_body">iDroid 在一个 Android App 里运行 iPhone 的系统 iOS，直接跑在这台设备的处理器上。</string>
     <string name="about_site">网站</string>

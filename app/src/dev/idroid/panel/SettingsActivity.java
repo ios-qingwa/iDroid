@@ -44,7 +44,7 @@ public final class SettingsActivity extends Activity {
     private TextView back, title;
     private LinearLayout body;
     private ScrollView scroll;
-    private TextView updateDetail, logsDetail;
+    private TextView updateDetail, logsDetail, fitDetail;
     private boolean checking, collecting;
 
     @Override
@@ -141,12 +141,31 @@ public final class SettingsActivity extends Activity {
         updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
         if (checking) updateDetail.setText(R.string.update_checking);
         g = group(null);
+        fitDetail = row(g, getString(R.string.settings_display), fitLabel(), v -> cycleFit());
+        g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);
         g = group(null);
         row(g, getString(R.string.settings_about), null, v -> go(Page.ABOUT));
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
+    }
+
+    /** How the picture iOS draws is put on the screen, as it is now. */
+    private String fitLabel() {
+        switch (PanelFit.get(this)) {
+            case PanelFit.FIT: return getString(R.string.display_fit);
+            case PanelFit.STRETCH: return getString(R.string.display_stretch);
+            default: return getString(R.string.display_fill);
+        }
+    }
+
+    /** The next way of putting the picture on the screen, and the row's line says which it is. */
+    private void cycleFit() {
+        int mode = PanelFit.get(this);
+        mode = mode == PanelFit.FILL ? PanelFit.STRETCH : mode == PanelFit.STRETCH ? PanelFit.FIT : PanelFit.FILL;
+        PanelFit.set(this, mode);
+        if (fitDetail != null) fitDetail.setText(fitLabel());
     }
 
     private void about() {

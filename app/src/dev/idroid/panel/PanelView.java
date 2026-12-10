@@ -133,18 +133,36 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
-    /** The panel's rectangle: as large as fits, in the middle. */
+    /**
+     * The panel's rectangle: the picture's, in the middle, as large as the choice says
+     * (PanelFit): as large as fits, as large as covers the screen, or exactly over it. The
+     * rectangle may reach beyond the screen's edges, where the picture's own edges are cut off;
+     * a finger there is over the picture's edge, and the touch's place in the picture is where
+     * the rectangle says.
+     */
     private void layoutScreen(int width, int height) {
         float aspect = DEFAULT_ASPECT;
         synchronized (lock) {
             if (frame != null) aspect = (float) frame.getWidth() / frame.getHeight();
         }
-        float w = Math.min(width, height * aspect), h = w / aspect;
+        float w, h;
+        switch (PanelFit.get(getContext())) {
+            case PanelFit.FIT: w = Math.min(width, height * aspect); h = w / aspect; break;
+            case PanelFit.STRETCH: w = width; h = height; break;
+            default: w = Math.max(width, height * aspect); h = w / aspect; break;  // FILL
+        }
         float left = (width - w) / 2, top = (height - h) / 2;
         synchronized (lock) {
             screen.set(left, top, left + w, top + h);
         }
         placeLayer();
+    }
+
+    /** The choice in the settings changed: the picture goes on the screen another way. */
+    void refit() {
+        if (getWidth() <= 0 || getHeight() <= 0) return;
+        layoutScreen(getWidth(), getHeight());
+        draw();
     }
 
     /** Where the GPU's own pictures go, when the host sends those (DisplayLink), and how much they show. */
