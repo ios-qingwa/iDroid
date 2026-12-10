@@ -115,7 +115,7 @@
     <string name="ipa_no_space">存储空间不足：需要 %1$s，可用 %2$s。</string>
     <string name="ipa_read_failed">无法读取 %1$s。</string>
     <string name="ipa_no_arm64">%1$s 里没有 arm64 的代码，这个 iOS 只跑 arm64。</string>
-    <string name="ipa_encrypted">%1$s 被 App Store 加密了，装不进去；只能用解密后的 IPA。</string>
+    <string name="ipa_encrypted">%1$s 被 App Store 加密（FairPlay）了：这个 iOS 里没有 SEP，解不开它。需要未加密的 IPA：用 Mac 的 Xcode 选「Sign to Run Locally」自己构建一个；或者用越狱 iPhone 装好这个应用后用 frida-ios-dump／bfdecrypt 脱壳导出；或者用已经脱壳好的 IPA 包。ipatool 从 App Store 下的包仍是加密的。</string>
     <string name="ipa_installed">%1$s 已经装进 iOS 了。</string>
     <string name="ipa_guest_says">iOS 说：%1$s</string>
 
@@ -148,7 +148,7 @@
     <string name="settings_install_apps_detail">一个文件夹里的 IPA 文件，点一下就装</string>
     <string name="install_title">安装应用</string>
     <string name="install_trollstore">巨魔（TrollStore）要靠系统校验证书的一个漏洞（CoreTrust 里的），那个漏洞只在 iOS 15.0–16.6.1 和 17.0 上有。本机是 iOS 27.2.1，所以这里没有巨魔。但巨魔替你做的另一半——不用电脑、把 App 永久装进去——iDroid 自己就做了，而且这里不需要签名。</string>
-    <string name="install_what">被 App Store 加密过的 IPA 装不了：这里没有能解开它的东西。请用未加密的 IPA：Xcode 里选「Sign to Run Locally」自己构建的，或者已经脱壳的。签名不需要：iDroid 不校验它。</string>
+    <string name="install_what">被 App Store 加密过的 IPA 装不了：这个 iOS 里没有 SEP（安全隔区），没有能解开它的东西。签名不需要，iDroid 不校验它。要装就得用未加密的 IPA：Xcode 选「Sign to Run Locally」自己构建的；越狱 iPhone 上装好后用 frida-ios-dump／bfdecrypt 脱壳导出的；或者已经脱壳好的 IPA 包。ipatool 从 App Store 下载的包仍然是加密的，下载下来不等于脱壳。</string>
     <string name="install_folder">选择文件夹</string>
     <string name="install_no_folder">还没有选文件夹</string>
     <string name="install_one_file">选一个 IPA 文件</string>

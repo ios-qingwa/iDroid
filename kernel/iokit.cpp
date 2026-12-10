@@ -398,6 +398,15 @@ class XmlParser {
   size_t p_ = 0;
 };
 
+// The names the guest asks for and this registry does not have. What the phone's
+// own state (a brightness, a Wi-Fi's name, a signal's bars) is read under is only
+// known by asking: every name that is asked for and not found is written down, once,
+// so that what to publish is measured instead of guessed.
+void note_wanted(const std::string& name) {
+  if (said_before(std::hash<std::string>()(name) * 131 + 0x9e3779b9u)) return;
+  logf("ikernel: IOKit wants: %s", name.c_str());
+}
+
 // ---- registry ---------------------------------------------------------------------------------
 
 struct Node {
@@ -509,6 +518,93 @@ void add_network_stack() {
   g_nodes.push_back(std::move(n));
 }
 
+// The battery's gauge, as fwprep's batteryService() writes it (tools/fwprep/registry.go):
+// an AppleSmartBattery, an IOPMPowerSource that powerd matches and reads, with the
+// BatteryData the gauge's own readers take.
+//
+// A root prepared with an fwprep that had no battery service has no such node in its
+// registry, and then the guest reads no battery at all: nothing matches IOPMPowerSource,
+// so no reading is ever overlaid on it and the status bar shows no battery. The official
+// v0.3 firmware's preparation is such an one (the battery service came with the commit
+// after that release), and this build reuses its preparation as it is. Added here, as the
+// network stack's service is, so that a root prepared before has it too. Under the platform
+// expert, where fwprep puts it.
+void add_battery_service() {
+  for (size_t i = 0; i < g_nodes.size(); ++i)
+    if (conforms(g_nodes[i], "IOPMPowerSource")) return;  // the root's own fwprep has it
+  int platform = -1;
+  uint64_t top = 0;
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    if (platform < 0 && g_nodes[i].cls == "AppleARMPE") platform = static_cast<int>(i);
+    if (g_nodes[i].id > top) top = g_nodes[i].id;
+  }
+  if (platform < 0) return;
+  auto str = [](const char* s) {
+    Value v;
+    v.t = Value::kString;
+    v.s = s;
+    return v;
+  };
+  auto num = [](uint64_t n) {
+    Value v;
+    v.t = Value::kNumber;
+    v.num = n;
+    return v;
+  };
+  auto flag = [](bool b) {
+    Value v;
+    v.t = Value::kBool;
+    v.b = b;
+    return v;
+  };
+  // The gauge's own readings, in the form the battery's readers take them from.
+  Value data;
+  data.t = Value::kDict;
+  data.dict = {{"DesignCapacity", num(3279)},
+                {"NominalChargeCapacity", num(3279)},
+                {"FullAvailableCapacity", num(3279)},
+                {"AppleRawMaxCapacity", num(3279)},
+                {"AppleRawCurrentCapacity", num(0)},
+                {"StateOfCharge", num(0)},
+                {"Voltage", num(0)},
+                {"CycleCount", num(0)}};
+  Node n;
+  n.name = n.cls = "AppleSmartBattery";
+  n.chain = {"AppleSmartBattery", "IOPMPowerSource", "IOService", "IORegistryEntry", "OSObject"};
+  n.id = top + 1;
+  n.planes = 1;
+  n.props.t = Value::kDict;
+  n.props.dict = {{"IOClass", str("AppleSmartBattery")},
+                  {"IOProviderClass", str("IOResources")},
+                  {"IOMatchCategory", str("AppleSmartBattery")},
+                  {"IOUserClientClass", str("AppleSmartBatteryManagerUserClient")},
+                  {"BatteryInstalled", flag(false)},
+                  {"ExternalConnected", flag(false)},
+                  {"AppleRawExternalConnected", flag(false)},
+                  {"ExternalChargeCapable", flag(false)},
+                  {"IsCharging", flag(false)},
+                  {"FullyCharged", flag(false)},
+                  {"AtCriticalLevel", flag(false)},
+                  {"CurrentCapacity", num(0)},
+                  {"MaxCapacity", num(100)},
+                  {"AppleRawCurrentCapacity", num(0)},
+                  {"AppleRawMaxCapacity", num(3279)},
+                  {"NominalChargeCapacity", num(3279)},
+                  {"DesignCapacity", num(3279)},
+                  {"Voltage", num(0)},
+                  {"Amperage", num(0)},
+                  {"InstantAmperage", num(0)},
+                  {"Temperature", num(0)},
+                  {"CycleCount", num(0)},
+                  {"BatteryData", data},
+                  // A stable synthetic serial: Android's gauge does not report one.
+                  {"Serial", str("IDROIDBATTERY001")}};
+  n.parent = platform;
+  g_nodes[platform].children.push_back(static_cast<int>(g_nodes.size()));
+  g_nodes.push_back(std::move(n));
+  logf("ikernel: IOKit registry: the battery service is added (the root's own has none)");
+}
+
 void load() {
   if (g_loaded) return;
   g_loaded = true;
@@ -532,10 +628,11 @@ void load() {
   if (!BinParser(buf.data(), buf.size()).parse(&root)) fatal("IOKit registry: bad file");
   add_node(root, -1);
   add_accelerator();
+  add_battery_service();  // the gauge's service, when the root's own registry has none
+  add_network_stack();
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
     if (conforms(g_nodes[i], "IOPMPowerSource")) g_battery = static_cast<int>(i);
-  add_network_stack();
-  ILOG(kLoad, "IOKit registry: %zu nodes", g_nodes.size());
+  ILOG(kLoad, "IOKit registry: %zu nodes, the battery is %d", g_nodes.size(), g_battery);
 }
 
 // One of the battery's properties a reading changes: registry.go makes every one.
@@ -1400,7 +1497,9 @@ void input_from_host(const hostlink::Input& in) {
 // Accepting clients answer success with zeroed outputs of the sizes asked for.
 bool accepting(const std::string& cls) {
   return cls == "AppleMobileFileIntegrity" || cls == "IOKitDiagnostics" || cls == "AppleSEPManager" ||
-         cls == "AppleKeyStore" || cls == "IOPMrootDomain" || cls == "IOMobileFramebufferShim";
+         cls == "AppleKeyStore" || cls == "IOPMrootDomain" || cls == "IOMobileFramebufferShim" ||
+         // The battery's own client: powerd opens it before it reads the gauge.
+         cls == "AppleSmartBatteryManagerUserClient";
 }
 
 // The layout properties of an IOSurface creation dictionary.
@@ -1657,7 +1756,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       Value snapshot;
       const Value* v = node_properties(node, snapshot).get(nm.c_str());
       std::string bytes;
-      if (!v || !prop_bytes(*v, &bytes)) { out.ret = v ? kIOReturnBadArgument : kIOReturnNotFound; return true; }
+      if (!v || !prop_bytes(*v, &bytes)) {
+        if (!v && !nm.empty()) note_wanted(nm);
+        out.ret = v ? kIOReturnBadArgument : kIOReturnNotFound;
+        return true;
+      }
       if (bytes.size() > cap) bytes.resize(cap);
       out.inband(bytes.data(), static_cast<uint32_t>(bytes.size()));
       return true;
@@ -1684,7 +1787,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (log_on(Log::kMissing) &&
           (log_on(Log::kTrap) || !said_before(std::hash<std::string>()(nm) * 31 + static_cast<uint64_t>(node))))
         logf("IOKit property %s of %s: %s", nm.c_str(), g_nodes[node].name.c_str(), v ? "found" : "not found");
-      if (!v) { out.ret = kIOReturnNotFound; return true; }
+      if (!v) {
+        if (!nm.empty()) note_wanted(nm);
+        out.ret = kIOReturnNotFound;
+        return true;
+      }
       std::vector<uint8_t> bytes;
       if (rq.id == 2805 || rq.id == 2855) {
         std::string x;

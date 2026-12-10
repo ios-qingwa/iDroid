@@ -21,6 +21,18 @@ struct Report {
   int32_t current;      // mA into the battery, negative while it discharges
   int32_t charge;       // mAh left; -1: not known
   int32_t cycles;       // -1: not known
+  // The phone's own state, as Android tells it (the app reads it and sends it
+  // with the battery). What the guest's frameworks ask for it by is only known
+  // by asking: the names that are asked for and not found are written down
+  // (kernel/iokit.cpp), so that what to publish is measured, not guessed.
+  int32_t wifi;         // 0: off, 1: on, 2: unknown
+  int32_t wifi_rssi;    // dBm; 0 when not known
+  int32_t wifi_link;    // 0..4
+  int32_t bluetooth;    // 0: off, 1: on, 2: unknown
+  int32_t brightness;   // 0..100
+  int32_t signal;       // 0..4 bars; -1: not known
+  char ssid[32];        // the Wi-Fi's name; empty when Android does not tell it
+  char carrier[32];     // the operator's name
 };
 inline constexpr int32_t kStatusCharging = 2, kStatusFull = 5;  // BatteryManager's
 

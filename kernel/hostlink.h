@@ -35,13 +35,17 @@
 // whole cycles, never part of one.
 //
 // The battery's fuel gauge uses a Unix socket in the Android app's private directory.
-// The host's battery (Android's BatteryManager) is the phone's. The client writes one 40-byte
-// record whenever it changes: u32 'IDBT', then i32 each: percent, BatteryManager status,
-// plugged (BatteryManager.BATTERY_PLUGGED_* bits), present, temperature (0.1 degrees
-// Celsius), millivolts, milliamps (into the battery: negative while it discharges), the
-// charge left in mAh and the charge cycles (-1 each: not known). The first process (launchd)
-// serves it from the start: a process reads whether there is a battery once (MobileGestalt's
-// gas-gauge-battery, from BatteryInstalled), so the first reading must come before them.
+// The host's battery (Android's BatteryManager) is the phone's. The client writes one
+// 128-byte record whenever it changes: u32 'IDBT', then i32 each: percent, BatteryManager
+// status, plugged (BatteryManager.BATTERY_PLUGGED_* bits), present, temperature (0.1
+// degrees Celsius), millivolts, milliamps (into the battery: negative while it
+// discharges), the charge left in mAh and the charge cycles (-1 each: not known); then the
+// phone's own state: i32 each, the Wi-Fi (off, on, or unknown; its signal in dBm; how
+// many bars of it), the Bluetooth (off, on, or unknown), the brightness in percent, the
+// cellular signal in bars (-1: not known), and the names of the Wi-Fi and of the operator,
+// 32 bytes each, zeros to the end. The first process (launchd) serves it from the start:
+// a process reads whether there is a battery once (MobileGestalt's gas-gauge-battery, from
+// BatteryInstalled), so the first reading must come before them.
 #pragma once
 #include <cstdint>
 

@@ -2,20 +2,30 @@
 
 package dev.idroid.panel;
 
+import android.bluetooth.BluetoothAdapter;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.provider.Settings;
+import android.telephony.TelephonyManager;
+import android.util.Log;
 
-import java.io.IOException;
-import java.io.OutputStream;
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The client end of ikernel's battery link (kernel/hostlink.h): Android's BatteryManager is
@@ -23,9 +33,17 @@ import java.nio.ByteOrder;
  * (kernel/battery.h). The link is up with the panel's; this reconnects for as long as the
  * app process lives, since iOS goes on running in the background and the battery goes on
  * changing there.
+ *
+ * The same record carries the phone's own state (the Wi-Fi, the Bluetooth, the brightness,
+ * the operator): the guest's frameworks ask for those by name, and what they ask for is
+ * only known by asking, so the kernel writes down every name that is asked for and not
+ * found (kernel/iokit.cpp). What the phone says is in the log as well.
  */
 final class BatteryLink {
+    private static final String TAG = "iDroid";
     private static final int MAGIC = 0x54424449;  // 'IDBT'
+    /** The record: the magic, the battery (nine numbers), the state (six numbers, two names). */
+    private static final int RECORD = 4 + 36 + 24 + 64;
     private static BatteryLink instance;
 
     private final Context app;
@@ -85,7 +103,7 @@ final class BatteryLink {
         int microampHours = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
         int charge = microampHours == Integer.MIN_VALUE || microampHours <= 0 ? -1 : microampHours / 1000;
         int cycles = Build.VERSION.SDK_INT >= 34 ? i.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1) : -1;
-        ByteBuffer b = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer b = ByteBuffer.allocate(RECORD).order(ByteOrder.LITTLE_ENDIAN);
         b.putInt(MAGIC);
         b.putInt(percent);
         b.putInt(status);
@@ -96,10 +114,110 @@ final class BatteryLink {
         b.putInt(current);
         b.putInt(charge);
         b.putInt(cycles);
+        phoneState(b);
         synchronized (lock) {
             last = b.array();
             fresh = true;
             lock.notifyAll();
+        }
+    }
+
+    /**
+     * The phone's own state, in the order kernel/battery.h says: the Wi-Fi (its state, its
+     * signal in dBm, how many bars of it, its name), the Bluetooth, the brightness in
+     * percent, the cellular signal in bars, and the operator's name.
+     *
+     * What Android tells an ordinary app is what it can: the name of the Wi-Fi and the
+     * operator's need permissions this app does not ask for, and the cellular signal needs
+     * one that is not worth asking for. The operator's name is read with root when there
+     * is root, and the rest is left as it is.
+     */
+    private void phoneState(ByteBuffer b) {
+        int wifi = 2, rssi = 0, link = 0, bluetooth = 2, brightness = 0, signal = -1;
+        String ssid = "", carrier = "";
+        try {
+            WifiManager wm = (WifiManager) app.getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                int s = wm.getWifiState();
+                wifi = s == WifiManager.WIFI_STATE_DISABLED ? 0 : s == WifiManager.WIFI_STATE_ENABLED ? 1 : 2;
+                WifiInfo info = wm.getConnectionInfo();
+                if (info != null) {
+                    rssi = info.getRssi();
+                    link = Math.max(0, Math.min(4, (rssi + 100) / 12));
+                    String n = info.getSSID();
+                    // Without the location permission Android hides the name.
+                    if (n != null && !n.startsWith("<unknown")) ssid = n.replace("\"", "");
+                }
+            }
+        } catch (Throwable e) {
+            Log.i(TAG, "no wifi state: " + e);
+        }
+        try {
+            BluetoothAdapter ba = (BluetoothAdapter) app.getSystemService(Context.BLUETOOTH_SERVICE);
+            if (ba != null) {
+                int s = ba.getState();
+                bluetooth = s == BluetoothAdapter.STATE_OFF ? 0 : s == BluetoothAdapter.STATE_ON ? 1 : 2;
+            }
+        } catch (Throwable e) {
+            Log.i(TAG, "no bluetooth state: " + e);
+        }
+        try {
+            int v = Settings.System.getInt(app.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 255);
+            brightness = Math.max(0, Math.min(100, v * 100 / 255));
+        } catch (Throwable e) {
+            Log.i(TAG, "no brightness: " + e);
+        }
+        try {
+            TelephonyManager tm = (TelephonyManager) app.getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm != null) {
+                String n = tm.getNetworkOperatorName();
+                if (n != null) carrier = n.trim();
+            }
+        } catch (Throwable e) {
+            Log.i(TAG, "no operator: " + e);
+        }
+        if (carrier.isEmpty()) carrier = withRoot("gsm.operator.alpha");
+        b.putInt(wifi);
+        b.putInt(rssi);
+        b.putInt(link);
+        b.putInt(bluetooth);
+        b.putInt(brightness);
+        b.putInt(signal);
+        name(b, ssid);
+        name(b, carrier);
+    }
+
+    /** A name, in the room the record gives it: bytes, then zeros to the end. */
+    private void name(ByteBuffer b, String s) {
+        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 31) {
+            byte[] cut = new byte[31];
+            System.arraycopy(bytes, 0, cut, 0, 31);
+            bytes = cut;
+        }
+        b.put(bytes);
+        for (int i = bytes.length; i < 32; ++i) b.put((byte) 0);
+    }
+
+    /**
+     * A property of the system, with root: the operator's name is one this app may not
+     * read, and the root can. Empty when there is no root or it says no.
+     */
+    private String withRoot(String property) {
+        try {
+            Process p = new ProcessBuilder("su", "-c", "getprop " + property).redirectErrorStream(true).start();
+            StringBuilder s = new StringBuilder();
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String line;
+                while ((line = in.readLine()) != null) s.append(line).append('\n');
+            }
+            if (!p.waitFor(8, TimeUnit.SECONDS)) {
+                p.destroy();
+                return "";
+            }
+            return s.toString().trim();
+        } catch (Throwable e) {
+            return "";
         }
     }
 
@@ -131,8 +249,10 @@ final class BatteryLink {
                 out.flush();
             } catch (IOException e) {
                 lost(s);
+                // The kernel's socket is there from the start, so the first attempt is
+                // soon after the app starts: the gauge's first reading must not wait long.
                 try {
-                    Thread.sleep(1000);
+                    Thread.sleep(200);
                 } catch (InterruptedException x) {
                     return;
                 }

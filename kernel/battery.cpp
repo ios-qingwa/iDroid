@@ -85,7 +85,9 @@ void init() {
 
 bool wait_for_report() {
   using Clock = std::chrono::steady_clock;
-  const auto deadline = Clock::now() + std::chrono::seconds(2);
+  // The app connects as soon as the socket is there, but the phone's state is
+  // read by the app in its own process: a reading takes a moment to arrive.
+  const auto deadline = Clock::now() + std::chrono::seconds(5);
   while (g_shared->generation.load(std::memory_order_acquire) == 0) {
     const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - Clock::now()).count();
     if (left <= 0) return false;
@@ -94,11 +96,28 @@ bool wait_for_report() {
   return true;
 }
 
+// Whether the phone's state (not its battery) is the same as it was.
+static bool same_state(const Report& a, const Report& b) {
+  return a.wifi == b.wifi && a.wifi_rssi == b.wifi_rssi && a.wifi_link == b.wifi_link &&
+         a.bluetooth == b.bluetooth && a.brightness == b.brightness && a.signal == b.signal &&
+         !strcmp(a.ssid, b.ssid) && !strcmp(a.carrier, b.carrier);
+}
+
+// The phone's state, as the app tells it. The guest asks for it by name; what
+// it asks for is written down elsewhere (kernel/iokit.cpp), and this says what
+// the phone does say.
+static void log_state(const Report& r) {
+  logf("ikernel: phone state: wifi %d (%d dBm, %d of 4, \"%s\"), bluetooth %d, brightness %d%%, signal %d of 4, carrier \"%s\"",
+       r.wifi, r.wifi_rssi, r.wifi_link, r.ssid, r.bluetooth, r.brightness, r.signal, r.carrier);
+}
+
 void report(const Report& r) {
   bool first;
+  bool state_changed;
   {
     shm::Hold hold(g_shared->lock);
     first = g_shared->generation.load(std::memory_order_relaxed) == 0;
+    state_changed = first || !same_state(g_shared->report, r);
     g_shared->report = r;
     if (r.charge > 0 && r.percent > 0)
       g_shared->full_charge = static_cast<int64_t>(r.charge) * 100 / r.percent;
@@ -108,6 +127,7 @@ void report(const Report& r) {
   if (first)
     logf("ikernel: battery: %d%%, %s, status %d, %d mV, %d mA, %d mAh, %d cycles", r.percent,
          r.plugged ? "external power" : "on battery", r.status, r.voltage, r.current, r.charge, r.cycles);
+  if (state_changed) log_state(r);
 }
 
 bool current(Report* out, int64_t* full_charge) {

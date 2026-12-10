@@ -247,6 +247,72 @@ Shizuku 也有**（它以 shell 用户运行）。
 设置改了之后回到面板，App 会重建自己的窗口（`MainActivity.onResume` 里比较状态），
 这样系统才会把新的策略应用到它身上。
 
+### 2f. iOS 里的电量读不出来：根因与修法
+
+**根因不在内核，在那份复用的固件准备程序里。**
+
+iOS 的状态栏里的电量，是从 IOKit 注册表里的 `AppleSmartBattery` 这个服务读的
+（越狱工具改电量的做法就是改它的 `CurrentCapacity` / `MaxCapacity`）。那个节点
+**是上游在 v0.3 之后才加的**（提交 `bbae61e`，issue #107），写在
+`tools/fwprep/registry.go` 的 `batteryService()` 里，由 `fwprep`（Go）写进 root 的
+`registry.bin`。
+
+这个 fork 复用官方 v0.3 的 `libfwprep.so`（本机没有 Go，重编不了），而 **v0.3 的
+那个 `libfwprep.so` 里没有电池节点** —— 于是 root 的 `registry.bin` 里没有
+`AppleSmartBattery`，内核里 `g_battery` 一直是 -1，`read_battery()` 从来没被调用过，
+guest 也就永远读不到电量。**内核侧的电池链（`kernel/battery.cpp`、
+`kernel/hostlink.cpp` 的电池 socket、`app/.../BatteryLink.java`）本来就是齐的**，
+缺的就是注册表里那个节点。
+
+**修法**：像 `add_network_stack()` 那样，**在内核里补出这个节点**——根的注册表里没有
+就自己建一个（`kernel/iokit.cpp` 的 `add_battery_service()`），挂在平台专家节点下面，
+名字、类、类链（`AppleSmartBattery` → `IOPMPowerSource` → …）和
+`tools/fwprep/registry.go` 里的 `batteryService()` 一模一样。这样**用旧 fwprep 准备好的
+root 也能用**，不用重做 root、不用重编 Go。
+
+顺带加固的：
+
+- **首发读数**：内核等第一份读数的窗口从 2 秒放宽到 5 秒（App 的 `BatteryLink` 在
+  自己的进程里读手机的电池，要等它连上来），App 侧重连的间隔从 1 秒缩到 200 毫秒。
+- **`AppleSmartBatteryManagerUserClient`**：powerd 会先打开电池的 user client，
+  现在内核认它了（`accepting()`），不再回 `kIOReturnUnsupported`。
+- **留证**：内核会打 `ikernel: battery: 87%, on battery, ...` 和
+  `ikernel: IOKit registry: the battery service is added (the root's own has none)`，
+  装完把日志（设置 → 分享日志）发回来就能确认这条链通没通。
+
+### 2g. 本机的 WiFi / 蓝牙 / 亮度 / 运营商信号：链路已经通了，键名待实测
+
+guest 里的 iOS 要能读本机的状态，靠的是两段：
+
+1. **安卓这一侧读到状态** —— App 已经把本机的 WiFi（开关、信号 dBm、格数、名字）、
+   蓝牙（开关）、亮度（百分比）、运营商（名字；普通 App 读不到就用 root 的
+   `getprop gsm.operator.alpha`）读出来，**跟着电池那份记录一起发给内核**
+   （`app/.../BatteryLink.java`，记录从 40 字节变成 128 字节，见 `kernel/hostlink.h`）。
+2. **内核把它交给 guest** —— 内核存着，并打进日志（`ikernel: phone state: ...`）。
+
+**第 2 段还差最后一步：guest 用什么名字去读这些值。** 这个不能猜——iOS 的框架
+（`powerd`、`SpringBoard`、`GSSystemBrightness`、WiFi/蓝牙/电话各自的守护进程）各读各的，
+名字是 Apple 私有的，而我们**拿不到官方 iOS 27.2.1 的二进制**（固件是 App 网上下载的，
+root 卷是 AEA 加密的，没法 strings 出键名）。
+
+所以这次加了**测量工具**：内核把 guest 询问过、但注册表里没有的**属性名**逐个写进
+`ikernel.log`（`kernel/iokit.cpp` 的 `note_wanted()`，每个名字只写一次）：
+
+```
+ikernel: IOKit wants: CurrentBrightness
+ikernel: IOKit wants: AirPort
+```
+
+下一轮拿到日志，就知道该把「亮度」「WiFi」「蓝牙」「信号」分别挂在哪些键上，
+而不是继续猜。装完 0.3-24 之后把日志发回来就行。
+
+另外要说明白的是：**guest 里没有 WiFi 芯片、没有蓝牙控制器、没有基带**
+（`tools/fwprep/registry.go` 故意删掉了设备树里的 `wlan` 和 `baseband` 节点，
+`launchd.go` 也把 `wifid`／`bluetoothd`／`CommCenter` 这些守护进程关掉了，
+因为没有硬件它们会一直重试、拖慢开机）。所以「状态栏右上角那个 WiFi 图标亮起来」
+和「设置里列出周围的 WiFi」是两回事：前者要框架读得到状态（本 fork 在做），
+后者要真的模拟出 WiFi 硬件（`wifid` 要有真正的 802.11 传输层，量级大得多）。
+
 ### 3. 卡顿：先确认 GPU 渲染有没有启动
 
 iDroid 的 GPU 路径把 iOS 的 Metal 转成 Vulkan（`reims-vgpu` + `metal2vulkan`），帧直接进手机的 GPU，不拷贝。作者在 **Adreno 840** 上验证过（120 FPS 是 840 + 120Hz 屏的数字）。
@@ -302,14 +368,18 @@ upstream/          官方 v0.3 APK 放这里（构建时取它的 GPU 组件、�
 kernel/resolv.cpp                      新增：把手机的 DNS 服务器写进 guest 的 resolv.conf
 kernel/resolv.h                        新增：接口声明
 kernel/main.cpp                        启动时写 resolv.conf
+kernel/iokit.cpp                       内核补出 AppleSmartBattery 节点；记下 guest 问过而没有的属性名
+kernel/battery.h, kernel/battery.cpp   电池链：首发读数的窗口、手机的其它状态
+kernel/hostlink.h                      电池链的记录格式（40 → 128 字节）
 CMakeLists.txt                         加入 resolv.cpp
 app/src/.../MainActivity.java          excludeBottom() 手势排除区（按 dp）
 app/src/.../PanelView.java             homeSwipe() 识别并转交 iOS；画面按设置铺满屏幕
 app/src/.../PanelFit.java              新增：画面填充方式（拉伸/裁切/适应）
+app/src/.../BatteryLink.java           把手机的电量、WiFi、蓝牙、亮度、运营商一起发给内核
 app/src/.../SettingsActivity.java      设置页：填充方式、装 IPA、SwiftUI GPU 开关、重启 iOS
 app/src/.../Installer.java             安装单个 IPA 的入口
 app/src/.../Gpu.java                   SwiftUI 用不用 GPU 的开关（默认关，同上游）
-app/AndroidManifest.xml                桌面上多一个「设置」图标（activity-alias）
+app/AndroidManifest.xml                桌面上多一个「设置」图标（activity-alias）；读本机状态的权限
 app/res/values/strings.xml             新文案
 app/res/values-zh/strings.xml          新文案（中文）
 ```
