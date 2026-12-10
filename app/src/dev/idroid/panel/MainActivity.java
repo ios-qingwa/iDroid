@@ -147,18 +147,38 @@ public final class MainActivity extends Activity {
      * so it can tell iOS about the swipe (PanelView's Home swipe), which is the same
      * gesture as iOS's own Home.
      *
-     * The band is as tall as the system's own gesture area, and a bit more: a swipe that
-     * starts a little above the system's bar is the system's still, and the one iOS gets
-     * has to start where the system's does (PanelView watches the same band).
+     * The band is as tall as the system's own gesture area (the system's insets say how
+     * tall that is), and a little more: a swipe that starts a little above the system's
+     * bar is the system's still, and the one iOS gets has to start where the system's
+     * does (PanelView watches the same band).
      */
     private void excludeBottom() {
         if (android.os.Build.VERSION.SDK_INT < 29 || panel == null) return;
         android.view.View decor = getWindow().getDecorView();
         final int height = decor.getHeight();
         if (height <= 0) return;
-        final int band = Math.round(72 * getResources().getDisplayMetrics().density);
+        final int band = gestureBand();
         android.graphics.Rect r = new android.graphics.Rect(0, height - band, decor.getWidth(), height);
         decor.setSystemGestureExclusionRects(java.util.Collections.singletonList(r));
+        panel.excludeBottomBand(band);  // the view the touches come to, as well
+    }
+
+    /**
+     * How tall the band at the bottom is: the system's own gesture area, as the insets
+     * say it (between a quarter of an inch and a finger's width).
+     */
+    private int gestureBand() {
+        float density = getResources().getDisplayMetrics().density;
+        int band = Math.round(24 * density);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+            if (insets != null) {
+                int bottom = insets.getInsets(android.view.WindowInsets.Type.systemGestures()).bottom;
+                if (bottom > 0)
+                    band = Math.min(Math.max(bottom, Math.round(24 * density)), Math.round(72 * density));
+            }
+        }
+        return band;
     }
 
     @Override

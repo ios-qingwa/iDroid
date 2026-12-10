@@ -145,6 +145,17 @@
     <string name="display_fit">居中适应（留黑边）</string>
     <string name="settings_install_ipa">安装 IPA 文件</string>
     <string name="settings_install_ipa_detail">选择一个 App 安装包，装进 iOS</string>
+    <string name="settings_install_apps">安装应用</string>
+    <string name="settings_install_apps_detail">一个文件夹里的 IPA 文件，点一下就装</string>
+    <string name="install_title">安装应用</string>
+    <string name="install_trollstore">巨魔（TrollStore）不用电脑就能装应用，但它要靠系统校验证书的一个漏洞。这个漏洞只在 iOS 15.0–16.6.1 和 17.0 上有。本机是 iOS 27.2.1，没有这条路，所以这里装不了巨魔。下面是 iDroid 自己的安装器。</string>
+    <string name="install_what">被 App Store 加密过的 IPA 装不了：这里没有能解开它的东西。请用未加密的 IPA：Xcode 里选「Sign to Run Locally」自己构建的，或者已经脱壳的。</string>
+    <string name="install_folder">选择文件夹</string>
+    <string name="install_no_folder">还没有选文件夹</string>
+    <string name="install_one_file">选一个 IPA 文件</string>
+    <string name="install_one_file_detail">这台设备上的任意位置</string>
+    <string name="install_none_there">那个文件夹里没有 IPA 文件。</string>
+    <string name="install_tap_to_install">点一下就装进 iOS</string>
     <string name="ipa_no_picker">这台设备上没有文件选择器。</string>
     <string name="settings_swiftui">SwiftUI 用 GPU 绘制</string>
     <string name="swiftui_gpu_on">开（实验：部分 App 会卡住）</string>

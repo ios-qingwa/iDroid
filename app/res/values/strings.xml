@@ -147,6 +147,17 @@
     <string name="display_fit">Fit in the middle (bars)</string>
     <string name="settings_install_ipa">Install an IPA file</string>
     <string name="settings_install_ipa_detail">An app file to install in iOS</string>
+    <string name="settings_install_apps">Install apps</string>
+    <string name="settings_install_apps_detail">The IPA files of a folder, one tap each</string>
+    <string name="install_title">Install apps</string>
+    <string name="install_trollstore">TrollStore installs apps without a computer, but it needs a bug in the way the system checks certificates. That bug is in iOS 15.0 to 16.6.1 and 17.0 only. This system is iOS 27.2.1: there is no way in, so there is no TrollStore here. What there is, is the installer of iDroid, below.</string>
+    <string name="install_what">An IPA file that the App Store encrypted cannot be installed: nothing here can decrypt it. Use an IPA that is not encrypted: one built with the Sign to Run Locally of Xcode, or one that has been decrypted.</string>
+    <string name="install_folder">Choose a folder</string>
+    <string name="install_no_folder">No folder chosen yet</string>
+    <string name="install_one_file">Choose an IPA file</string>
+    <string name="install_one_file_detail">Anywhere on this device</string>
+    <string name="install_none_there">No IPA files in that folder.</string>
+    <string name="install_tap_to_install">Tap to install it in iOS</string>
     <string name="ipa_no_picker">No file picker on this device.</string>
     <string name="settings_swiftui">SwiftUI on the GPU</string>
     <string name="swiftui_gpu_on">On (experimental: some apps freeze)</string>

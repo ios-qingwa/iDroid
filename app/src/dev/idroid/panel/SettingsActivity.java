@@ -4,6 +4,7 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -12,7 +13,9 @@ import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.text.TextUtils;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -25,6 +28,9 @@ import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * The app's settings: what the launcher's shortcut opens (a long press on the app's icon,
@@ -33,9 +39,12 @@ import java.io.InputStream;
  * own (AndroidManifest.xml), so that opening it leaves iOS's where it is.
  */
 public final class SettingsActivity extends Activity {
-    private enum Page { MAIN, ABOUT, LICENSES, TEXT }
+    private enum Page { MAIN, INSTALL, ABOUT, LICENSES, TEXT }
 
     private static final int PICK_IPA = 1;
+    private static final int PICK_FOLDER = 2;
+    private static final String PREFS = "install";
+    private static final String KEY_FOLDER = "folder";
 
     private static final int WHITE = 0xFFF5F5F7, GREY = 0xFF8E8E93, GREEN = 0xFF3DDC84, RED = 0xFFFF453A,
             CARD = 0xFF1C1C1E, LINE = 0xFF38383A;
@@ -49,6 +58,9 @@ public final class SettingsActivity extends Activity {
     private ScrollView scroll;
     private TextView updateDetail, logsDetail, fitDetail, swiftuiDetail;
     private boolean checking, collecting;
+    private Uri folder;                 // where the IPA files are looked for
+    private final List<Uri> ipaUris = new ArrayList<>();
+    private final List<String> ipaNames = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -88,6 +100,14 @@ public final class SettingsActivity extends Activity {
         if (saved != null) {
             page = Page.valueOf(saved.getString("page", Page.MAIN.name()));
             textAsset = saved.getString("text");
+        }
+        String kept = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_FOLDER, null);
+        if (kept != null) {
+            try {
+                folder = Uri.parse(kept);
+            } catch (RuntimeException e) {
+                folder = null;
+            }
         }
         if (Build.VERSION.SDK_INT >= 33) takeBack();
         render();
@@ -130,6 +150,7 @@ public final class SettingsActivity extends Activity {
         updateDetail = logsDetail = null;
         switch (page) {
             case MAIN: main(); break;
+            case INSTALL: install(); break;
             case ABOUT: about(); break;
             case LICENSES: licenses(); break;
             case TEXT: text(); break;
@@ -146,6 +167,8 @@ public final class SettingsActivity extends Activity {
         g = group(null);
         fitDetail = row(g, getString(R.string.settings_display), fitLabel(), v -> cycleFit());
         row(g, getString(R.string.settings_install_ipa), getString(R.string.settings_install_ipa_detail), v -> pickIpa());
+        row(g, getString(R.string.settings_install_apps), getString(R.string.settings_install_apps_detail),
+                v -> go(Page.INSTALL));
         g = group(null);
         swiftuiDetail = row(g, getString(R.string.settings_swiftui), swiftuiLabel(), v -> cycleSwiftui());
         row(g, getString(R.string.settings_restart), getString(R.string.settings_restart_detail), v -> restartIos());
@@ -172,11 +195,108 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    /**
+     * The apps to put into iOS: the IPA files of a folder, one tap each. This is what
+     * TrollStore is for on a phone that can be made to trust it; here the system is too
+     * new for that, so the installer of iDroid does the work (Installer).
+     */
+    private void install() {
+        title.setText(R.string.install_title);
+        paragraph(getString(R.string.install_trollstore));
+        paragraph(getString(R.string.install_what));
+        LinearLayout g = group(null);
+        row(g, getString(R.string.install_folder),
+                folder == null ? getString(R.string.install_no_folder) : folderName(), v -> pickFolder());
+        row(g, getString(R.string.install_one_file), getString(R.string.install_one_file_detail), v -> pickIpa());
+        g = group(null);
+        if (folder == null) {
+            paragraph(getString(R.string.install_no_folder));
+        } else {
+            listFolder();
+            if (ipaNames.isEmpty()) {
+                paragraph(getString(R.string.install_none_there));
+            } else {
+                for (int i = 0; i < ipaNames.size(); i++) {
+                    final Uri u = ipaUris.get(i);
+                    row(g, ipaNames.get(i), getString(R.string.install_tap_to_install),
+                            v -> Installer.installFile(this, u));
+                }
+            }
+        }
+    }
+
+    /** The folder with the IPA files in it: the system asks the user for one. */
+    private void pickFolder() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(i, PICK_FOLDER);
+        } catch (android.content.ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, R.string.ipa_no_picker, android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** The IPA files in the folder that was chosen. */
+    private void listFolder() {
+        ipaNames.clear();
+        ipaUris.clear();
+        if (folder == null) return;
+        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE};
+        try {
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(folder,
+                    DocumentsContract.getTreeDocumentId(folder));
+            try (Cursor cur = getContentResolver().query(children, columns, null, null, null)) {
+                if (cur == null) return;
+                while (cur.moveToNext()) {
+                    String name = cur.getString(1), mime = cur.getString(2);
+                    boolean ipa = (mime != null && mime.contains("iphone"))
+                            || (name != null && name.toLowerCase(Locale.ROOT).endsWith(".ipa"));
+                    if (!ipa) continue;
+                    String id = cur.getString(0);
+                    if (id == null) continue;
+                    ipaNames.add(name != null ? name : id);
+                    ipaUris.add(DocumentsContract.buildDocumentUriUsingTree(folder, id));
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w("iDroid", "cannot read the folder " + folder, e);
+        }
+    }
+
+    /** The name of the folder that was chosen. */
+    private String folderName() {
+        try (Cursor cur = getContentResolver().query(folder,
+                new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            if (cur != null && cur.moveToFirst() && !cur.isNull(0)) return cur.getString(0);
+        } catch (RuntimeException e) {
+            Log.w("iDroid", "no name for " + folder, e);
+        }
+        return String.valueOf(folder);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_IPA || resultCode != RESULT_OK || data == null) return;
-        Installer.installFile(this, data.getData());
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == PICK_IPA) {
+            Installer.installFile(this, data.getData());
+            return;
+        }
+        if (requestCode == PICK_FOLDER) {
+            Uri tree = data.getData();
+            if (tree == null) return;
+            try {
+                getContentResolver().takePersistableUriPermission(tree,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException e) {
+                Log.w("iDroid", "the folder is for this time only", e);
+            }
+            folder = tree;
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_FOLDER, tree.toString()).apply();
+            render();
+        }
     }
 
     /** How the picture iOS draws is put on the screen, as it is now. */
