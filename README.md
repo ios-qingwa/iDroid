@@ -1038,8 +1038,8 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
   （`kernel/bsd_net.cpp`）、上游新加的电池支持（`kernel/battery.cpp`）和本 fork 的
   解析器（`kernel/resolv.cpp`）
 - ✅ App 的 Java 编译通过，APK 构建成功（`0.5-1` 的那个：21,240,879 字节，
-versionName `0.5-1`、versionCode 317，SHA-256
-`c83ff379eaaa1b794bf7652053fab376d1f6694594f72380d80c015a0461e1ba`）
+  versionName `0.5-1`；SHA-256 在包旁边的 `.sha256` 文件里——**不写在这里**，
+  因为写下它的那次提交会改掉包的 versionCode，包的哈希也就跟着变了）
 - ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`，证书 SHA-256
   `cd616f21352b84671897881f9f14b06cf88737c77e717ea5d54576747aab3acc`，能覆盖安装上一版）
 - ✅ APK 内容核对：GPU 三件套、`libfwprep.so`、guest 的音频驱动与守护进程、Vulkan 驱动
