@@ -813,7 +813,7 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ✅ 内核编译通过（arm64 静态可执行文件，9.7 MB），含上游的网络栈
   （`kernel/bsd_net.cpp`）、上游新加的电池支持（`kernel/battery.cpp`）和本 fork 的
   解析器（`kernel/resolv.cpp`）
-- ✅ App 的 Java 编译通过，APK 构建成功（17,311,858 字节）
+- ✅ App 的 Java 编译通过，APK 构建成功（17,266,802 字节）
 - ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`）
 - ✅ APK 内容核对：GPU 硬渲染组件、固件准备工具、依赖许可（`NOTICES.txt`）与官方 v0.3 包
   **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；`classes.dex`、
@@ -848,19 +848,24 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
   要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
-**当前这一版：0.3-61-gbfcc5e6**（2026-12-11 打的，SHA-256
-`7333062f18be383c7953c3d642f4a80ad818bc62adb7c9c582116e262a4fe57d`）。它是
-**0.3-59（背光修复 + 去掉沉浸式模式 + 上游 17 个提交）+ 这一版的 WiFi** 合在一起的一个包
-（见 2h 和 2g-5）。
+**当前这一版：0.3-72-gb73d9b6**（2026-12-11 打的，SHA-256
+`fda82b604149b8e03b94c0782f6a94bfbf95dce16b5a25bc6bb8ac3932fca6b7`）。它是
+**0.3-61（上游 17 个提交 + WiFi 接口）+ 亮度回退到官方 + 官方 v0.4 的 8 个提交**
+合在一起的一个包（见 2h、2g-2 和 2g-5）。
+**版本号还从 v0.3 数**：本 fork 是把上游的提交**摘**过来（cherry-pick），不是合并，
+所以 git 看到的最近标签还是 v0.3；**内容已经是官方 v0.4 的**（v0.4 之后 12 个提交里带了 8 个）。
 **还没有在真机上跑过**——这台机器的 USB 掉线了，`adb` 连不上，装不了也测不了。
-装上以后要看四样东西：
+装上以后要看三样东西：
 
 - iOS 能不能起来（0.3-37 那种 backboardd 连崩三次的情况不能再有）；
-- 亮度滑块动不动：`ikernel.log` 里找 `the brightness is X% (backlight-level)`；
+- **屏幕亮不亮**：这一版把亮度退回了官方，屏幕的光是 Android 的亮度，**不再被 iOS 的
+  亮度压暗**（见 2g-2）；
 - WiFi 的接口建起来没有：`ikernel: IOKit registry: the network interface is added (en0,
   a Wi-Fi one)`，以及 guest 有没有在读它：`the network interface's properties are read`；
-- guest 新问了哪些名字：`ikernel: IOKit wants: <名字> of en0 (IO80211Interface)`——
-  **那一行决定下一步补什么键**（2g-5 里说了怎么读）。
+  guest 新问了哪些名字：`ikernel: IOKit wants: <名字> of en0 (IO80211Interface)`——
+  **那一行决定下一步补什么键**（2g-5 里说了怎么读）；
+- 启动失败时屏幕上有没有说原因：官方 v0.4 新带的（`fb53969`），原因取自
+  `files/ikernel.log` 的末尾。
 
 ---
 
