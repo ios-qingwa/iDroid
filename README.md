@@ -599,20 +599,24 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 | `kernel/iokit.cpp`（`add_wireless()`，新） | 补出**无线控制器**。类名不是猜的：**App 从 guest 自己的框架里读出来**（`Apple80211`、`CoreWLAN`、`WirelessRadioManager`、`IOBluetooth` 这些框架的字符串），写进 `files/wireless.txt`，内核照着发布；再把设备树里被 fwprep 删掉的 `wlan` 节点放回去。**只有在真的找到控制器时才放回去**——只有节点没有控制器的话，wifid 只会空等（上游删它的理由） |
 | `kernel/iokit.cpp`（`read_wireless()`，新） | 控制器上的属性按手机现在的状态给：`PowerState`（无线开关）、`SSID_STR`／`SSID`／`RSSI` |
 | `kernel/main.cpp` | 新增 `--no-wireless`：不发布这些东西，guest 回到原来的样子（开关死掉，但不挂） |
-| `app/.../Wireless.java`（新） | 扫 guest 的框架找控制器的类名并写给内核；**真的开关手机自己的无线**（`svc wifi enable/disable`、`cmd bluetooth_manager enable/disable`，root）；把框架的字符串和 guest 的 kext 清单交给日志 |
+| `app/.../Wireless.java`（新） | 扫 guest 的框架找控制器的类名并写给内核（**固件装好时扫一次就缓存下来**，不是每次开机都扫）；**真的开关手机自己的无线**（`svc wifi enable/disable`、`cmd bluetooth_manager enable/disable`，root）；把框架的字符串和 guest 的 kext 清单交给日志 |
 | `app/.../SettingsActivity.java` | 设置页多两行：**Wi-Fi** 和 **蓝牙**。点一下就开关手机自己的无线，行里显示现在的状态 |
 | `app/.../LogShare.java` | 分享的日志里多三样：guest 无线框架的**字符串**（类名和选择子都在里面）、guest 的 **kext 清单**、guest 自己的日志 |
 
 **在真机上要看什么（这一版还没在真机上跑过）：**
 
 - `ikernel: IOKit registry: the wifi controller is added (<类名>)` —— 控制器建起来了，
-  **类名是 guest 自己的框架里的那个**；
+  **类名是 guest 自己的框架里的那个**（蓝牙的那行是 `the bluetooth controller is added`）；
+- `ikernel: IOKit registry: no radio controller was found for the guest` —— **guest 的框架里
+  没有可以当控制器的类名**。这时设备树的 `wlan` 节点**不放回去**（只有节点没有控制器的话，
+  wifid 只会空等，那正是上游删掉它的理由）。扫到了什么，看分享的日志里的 `guest-wireless.txt`；
 - `ikernel: IOKit registry: the device tree's wlan node is added` —— 节点放回去了，
   guest 的 `wifid` 该起来了；
 - `ikernel: IOKit user client: <名字> (<类名>) type N` —— **guest 真的打开了那个控制器**。
   这一行是关键：guest 肯打开它，说明它找对了；
-- `ikernel: IOKit call: <类名> (<名字>) selector N …` —— guest 对它说了什么
-  （Apple 私有的选择子就在这里，照着能实现）；
+- `ikernel: IOKit call: <类名> selector N …` —— guest 对它说了什么
+  （Apple 私有的选择子就在这里，照着能实现；带名字的那行是
+  `ikernel: IOKit call: <类名> (<名字>) selector N scalars[…] …`）；
 - `ikernel: IOKit wants: <名字> of <控制器> (<类名>)` —— 它要哪些属性、而我们没有；
 - 分享的日志里 `guest-wireless.txt`：所有候选的类名（**这一份不用等设备回传**，
   下一版就能把发布的名字收窄成一个）；`guest-extensions.txt`：guest 里到底有没有
@@ -1005,8 +1009,8 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
   要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
 **当前这一版：0.4-4**（SHA-256
-`c921d92c45c6297e2b5bdf3037b1213ab02985be92a15c59853efcfffea91f47`，21,027,887 字节，
-versionName `0.4-4`、versionCode 253；这个包对应仓库里的标签 `v0.4-4`）。它是
+`e3beded2ddff4c9732ca92a2b2afad1f5006d3967c880e13e0ee33b3285883b8`，21,027,887 字节，
+versionName `0.4-4`、versionCode 255；这个包对应仓库里的标签 `v0.4-4`）。它是
 **官方 v0.4 的整棵树 + 本 fork 自己的改动**合在一起的一个包（见 2h、2g-2、2g-5、2g-6 和 2i）。
 **和 0.4-3 的差别**：0.4-4 是 **iOS 里的 Wi-Fi／蓝牙开关**那一版（见 2g-6）——
 补出了 guest 的无线控制器（类名从 guest 自己的框架里读出来）、放回了设备树的 `wlan` 节点、
