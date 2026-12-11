@@ -1034,21 +1034,25 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 在 Windows 11 + Android SDK（build-tools 36.0.0 / platform 36 / NDK 28.2.13676358）
 + JDK 17 + CMake 4.5.1 + Ninja 1.13.2 + Python 3.12 上验证过：
 
-- ✅ 内核编译通过（arm64 静态可执行文件，9.7 MB），含上游的网络栈
+- ✅ 内核编译通过（arm64 静态可执行文件，10.9 MB），含上游 v0.5 的网络栈
   （`kernel/bsd_net.cpp`）、上游新加的电池支持（`kernel/battery.cpp`）和本 fork 的
   解析器（`kernel/resolv.cpp`）
-- ✅ App 的 Java 编译通过，APK 构建成功（`0.4-3` 的那个：20,995,119 字节，
-  versionName `0.4-3`、versionCode 251）
+- ✅ App 的 Java 编译通过，APK 构建成功（`0.5-1` 的那个：21,240,879 字节，
+versionName `0.5-1`、versionCode 317，SHA-256
+`c83ff379eaaa1b794bf7652053fab376d1f6694594f72380d80c015a0461e1ba`）
 - ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`，证书 SHA-256
   `cd616f21352b84671897881f9f14b06cf88737c77e717ea5d54576747aab3acc`，能覆盖安装上一版）
-- ✅ APK 内容核对：GPU 硬渲染组件、固件准备工具、依赖许可（`NOTICES.txt`）、guest 的安装器
-  与**官方 v0.4** 包 **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；
-  `classes.dex`、`AndroidManifest.xml` 和三个本机构建的 `.so` 确实不同；
-  **包里的文件清单与官方 v0.4 一一对应**（0.4-3 补上了 watch 的 Metal bundle）
+- ✅ APK 内容核对：GPU 三件套、`libfwprep.so`、guest 的音频驱动与守护进程、Vulkan 驱动
+与**官方 v0.5** 包 **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；
+`classes.dex`、`AndroidManifest.xml` 和三个本机构建的 `.so` 确实不同；
+**包里的文件清单与官方 v0.5 一一对应**
 - ✅ 内核二进制里**没有**亮度那套（`AppleARMBacklight`、`IODisplayParameters`、
-  `backlight-level` 等字样全无），**有** WiFi 那套（`IO80211Interface`、`SSID_STR`、
-  `wifi-if-type`、`wifi-if-flags`）和上游 v0.4 带进来的 `pipe2`／`dup3`／
-  `IOSurface create refused`
+`backlight-level` 等字样全无）；**有**本 fork 的无线那一套（`the wifi radio is added`、
+`the bluetooth radio is added`、`IONameAliases`、`IOKit radio: the %s radio is asked`、
+`CARD_CAPABILITIES`、`SCAN_RESULT`、`centauri`、`marconi-bt`），**没有**旧的
+「没找到无线控制器」那句；也**有**上游 v0.5 的新东西（触感的 `AHSFirmwareReadyNotifier`、
+磁盘大小的 `statfs`＋`private/var`、声音链路的 `eventlink`＋`task_identity`、
+传感器的 `IOHIDEventService`＋`FastPath`）
 - ✅ 内核二进制里确实带着本 fork 的解析器（`net.dns1`…`net.dns4`、`resolv.conf`
   字符串在内；官方 v0.3 的内核里没有）和上游的电池支持（`battery-socket`）
 - ✅ 包名、端口、socket 名与上游一致（`dev.idroid.panel` / 面板 27042 / 音频 27043 /
