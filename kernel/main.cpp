@@ -15,6 +15,7 @@
 #include "battery.h"
 #include "gpu.h"
 #include "hostlink.h"
+#include "iokit.h"
 #include "commpage.h"
 #include "loader.h"
 #include "log.h"
@@ -42,7 +43,7 @@ void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
           "[--panel-port N] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... "
-          "[--wifi-if-type N] [--wifi-if-flags M] "
+          "[--wifi-if-type N] [--wifi-if-flags M] [--no-wireless] "
           "[--scratch DIR] [--battery-socket PATH] "
           "/guest/program [args...]\n");
   exit(2);
@@ -99,6 +100,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--guest-env") && i + 1 < argc && proc::g_nguest_env < 16)
       proc::g_guest_env[proc::g_nguest_env++] = argv[++i];
     else if (!strcmp(argv[i], "--probe-after") && i + 1 < argc) g_probe_after = static_cast<uint32_t>(atoi(argv[++i]));
+    else if (!strcmp(argv[i], "--no-wireless")) iokit::g_wireless_on = false;
     else if (!strcmp(argv[i], "--poke") && i + 1 < argc) {
       char* end;
       uint64_t addr = strtoull(argv[++i], &end, 16);
@@ -159,11 +161,14 @@ int main(int argc, char** argv) {
   net::write_resolv_conf();  // the guest's resolver needs a server to ask
   {
     // The volume link's socket, beside the root (the app's files directory): a filesystem
-    // socket there is this app's alone, its directory being 0700.
+    // socket there is this app's alone, its directory being 0700. The names of the radio
+    // controllers, which the app writes out of the guest's own frameworks, are read from
+    // there too.
     std::string d(root);
     size_t slash = d.find_last_of('/');
     if (slash != std::string::npos) d.resize(slash);
     hostlink::g_volume_socket = strdup((d + "/volume.sock").c_str());
+    iokit::g_wireless_file = d + "/wireless.txt";
   }
   {
     // A boot starts with no POSIX shared memory objects.

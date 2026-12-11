@@ -459,6 +459,8 @@ std::vector<Node> g_nodes;
 int g_dt_root = -1;
 int g_battery = -1;  // the power source (kernel/battery.h)
 int g_wifi = -1;  // the network interface, as SystemConfiguration enumerates it
+std::vector<int> g_wireless;  // the radio controllers, as the guest's frameworks look for them
+std::vector<std::string> g_wireless_kind;  // and which radio each of them is
 bool g_loaded = false;
 
 // A node's name and its class: which service asked is as much of the answer as
@@ -476,6 +478,20 @@ void note_wanted(const std::string& name, const std::string& who) {
   uint64_t key = std::hash<std::string>()(name) * 131 + std::hash<std::string>()(who) * 7 + 0x9e3779b9u;
   if (said_before(key)) return;
   logf("ikernel: IOKit wants: %s of %s", name.c_str(), who.c_str());
+}
+
+// What the guest looks for, and how much of it there is. The names it matches on are
+// Apple's own and are not known here: every matching dictionary the guest sends is
+// written down, once, so that what to publish is measured instead of guessed.
+//
+// This is the ruler for the wireless work. The IOKit match lines that --log missing
+// turns on say the same, but only when that is asked for, and the question that
+// matters here (which service does the guest's radio stack look for) comes up on
+// every boot: so this one is always there.
+void note_match(const std::string& what, size_t found) {
+  uint64_t key = std::hash<std::string>()(what) * 131 + 0x3f8b1du;
+  if (said_before(key)) return;
+  logf("ikernel: IOKit match: %s -> %zu", what.c_str(), found);
 }
 
 // The nodes the guest asks about that carry the phone's own state: the display,
@@ -725,6 +741,158 @@ void read_wifi(Value& props) {
            num_value(static_cast<uint32_t>(static_cast<int32_t>(r.wifi_rssi)), 32));
 }
 
+// The device tree's wlan node, and the controllers the guest's radio frameworks look for.
+//
+// The firmware's preparation drops that node (tools/fwprep/registry.go): with it launchd
+// loads wifid, which then never gets as far as serving its clients, and they wait for it
+// forever; without it the lookups fail at once. So the guest has no wireless stack at all:
+// its frameworks find no controller, and the settings' Wi-Fi switch has nothing to talk to.
+//
+// What Apple's frameworks call that controller is Apple's own name, and it is not known
+// here. The app reads it out of the guest's own frameworks (the strings of Apple80211 and
+// of the Bluetooth one) and writes it beside the root, in the app's own directory
+// (wireless.txt, main.cpp), which it can write without the root's help: a line per
+// controller, its kind (wifi or bluetooth) and the name the frameworks look it up by.
+// This publishes a controller under each of those names, puts the device tree's node
+// back, and writes down what the guest does with them.
+//
+// What is published of the phone's own state is what a device with the hardware would
+// have: whether the radio is on, the network's name, its signal, the Bluetooth's address.
+// The names the frameworks read those under are Apple's own; what is asked for and not
+// found is written down (note_wanted), so that the next names are measured, not guessed.
+std::vector<std::string> wireless_lines();
+
+void add_wireless() {
+  if (!g_wireless_on) return;
+  int resources = -1, dt = g_dt_root;
+  uint64_t top = 0;
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    if (resources < 0 && g_nodes[i].cls == "IOResources") resources = static_cast<int>(i);
+    if (g_nodes[i].id > top) top = g_nodes[i].id;
+  }
+  if (resources < 0 || dt < 0) return;
+
+  // The device tree's wlan node, which the preparation dropped. The tree's own words: the
+  // name, and the compatibility of the chip. Which compatibility it has is Apple's own;
+  // the ones that are likely are here, so that a lookup by any of them finds the node.
+  //
+  // It goes with a controller, and only with one: with the node and no controller, the
+  // guest's wifid starts, finds no chip and its clients wait for it forever (which is why
+  // the preparation drops the node in the first place). With a controller to find, the
+  // guest's radio stack has something to talk to.
+  const std::vector<std::string> lines = wireless_lines();
+  if (lines.empty()) {
+    logf("ikernel: IOKit registry: no radio controller was found for the guest");
+    return;
+  }
+  bool have_wlan = false;
+  for (size_t i = 0; i < g_nodes.size(); ++i)
+    if (g_nodes[i].name == "wlan") have_wlan = true;
+  if (!have_wlan) {
+    Node n;
+    n.name = "wlan";
+    n.cls = "IOService";
+    n.chain = {"IOService", "IORegistryEntry", "OSObject"};
+    n.id = ++top;
+    n.planes = 2;
+    n.props.t = Value::kDict;
+    Value name;
+    name.t = Value::kData;
+    name.s = std::string("wlan\0", 5);
+    Value compatible;
+    compatible.t = Value::kData;
+    compatible.s = std::string("wlan,n8\0wifi,n8\0apple,wlan\0", 27);
+    Value type;
+    type.t = Value::kData;
+    type.s = std::string("wlan\0", 5);
+    n.props.dict = {{"name", std::move(name)},
+                    {"compatible", std::move(compatible)},
+                    {"device_type", std::move(type)}};
+    n.parent = dt;
+    g_nodes[dt].children.push_back(static_cast<int>(g_nodes.size()));
+    g_nodes.push_back(std::move(n));
+    logf("ikernel: IOKit registry: the device tree's wlan node is added");
+  }
+
+  // The controllers, as the app found their names in the guest's frameworks.
+  for (const std::string& line : lines) {
+    size_t space = line.find(' ');
+    if (space == std::string::npos) continue;
+    const std::string kind = line.substr(0, space);
+    const std::string cls = line.substr(space + 1);
+    if (cls.empty() || cls.size() > 64) continue;
+    bool have = false;
+    for (size_t i = 0; i < g_nodes.size(); ++i)
+      if (conforms(g_nodes[i], cls)) have = true;
+    if (have) continue;
+    Node n;
+    n.name = cls;
+    n.cls = cls;
+    n.chain = {cls, "IOService", "IORegistryEntry", "OSObject"};
+    n.id = ++top;
+    n.planes = 1;
+    n.props.t = Value::kDict;
+    n.props.dict = {{"IOClass", str_value(cls.c_str())},
+                    {"IOProviderClass", str_value("IOResources")},
+                    {"IOMatchCategory", str_value(cls.c_str())},
+                    {"IOUserClientClass", str_value(cls.c_str())},
+                    {"PowerState", num_value(0)},
+                    {"SSID_STR", str_value("")},
+                    {"RSSI", num_value(0, 32)}};
+    n.parent = resources;
+    g_nodes[resources].children.push_back(static_cast<int>(g_nodes.size()));
+    g_nodes.push_back(std::move(n));
+    g_wireless.push_back(static_cast<int>(g_nodes.size()) - 1);
+    g_wireless_kind.push_back(kind);
+    logf("ikernel: IOKit registry: the %s controller is added (%s)", kind.c_str(), cls.c_str());
+  }
+}
+
+// The controllers the app found in the guest's frameworks, one per line: the kind (wifi or
+// bluetooth) and the name the frameworks look the controller up by.
+std::vector<std::string> wireless_lines() {
+  std::vector<std::string> lines;
+  if (g_wireless_file.empty()) return lines;
+  int fd = open(g_wireless_file.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return lines;
+  char buf[4096];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return lines;
+  buf[n] = 0;
+  std::string all(buf, static_cast<size_t>(n)), line;
+  for (size_t i = 0; i <= all.size(); ++i) {
+    if (i == all.size() || all[i] == '\n') {
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+      if (!line.empty()) lines.push_back(line);
+      line.clear();
+    } else {
+      line.push_back(all[i]);
+    }
+  }
+  return lines;
+}
+
+// The phone's own radio state, as the controller's properties say it: whether the radio
+// is on, the network's name and its signal, the Bluetooth's address.
+void read_wireless(Value& props, const std::string& kind) {
+  battery::Report r;
+  int64_t full;
+  if (!battery::current(&r, &full)) return;
+  if (kind == "bluetooth") {
+    set_prop(props, "PowerState", num_value(r.bluetooth == 1 ? 1 : 0));
+    return;
+  }
+  set_prop(props, "PowerState", num_value(r.wifi == 1 ? 1 : 0));
+  set_prop(props, "SSID_STR", str_value(r.ssid));
+  Value data;
+  data.t = Value::kData;
+  data.s = r.ssid;
+  set_prop(props, "SSID", std::move(data));
+  set_prop(props, "RSSI",
+           num_value(static_cast<uint32_t>(static_cast<int32_t>(r.wifi_rssi)), 32));
+}
+
 // The battery's gauge, as fwprep's batteryService() writes it (tools/fwprep/registry.go):
 // an AppleSmartBattery, an IOPMPowerSource that powerd matches and reads, with the
 // BatteryData the gauge's own readers take.
@@ -873,6 +1041,7 @@ void load() {
   add_battery_service();  // the gauge's service, when the root's own registry has none
   add_network_stack();
   add_network_interface();  // the interface iOS's networks are named after
+  add_wireless();  // the radio controllers, and the device tree's wlan node
   add_smc();  // the SMC's keys endpoint, so PerfPowerServices stops walking them
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
     if (conforms(g_nodes[i], "IOPMPowerSource")) g_battery = static_cast<int>(i);
@@ -941,6 +1110,16 @@ const Value& node_properties(int node, Value& snapshot) {
     if (!said_before(0x5a1f10u)) logf("ikernel: the network interface's properties are read (%s)", who_of(node).c_str());
     snapshot = props;
     read_wifi(snapshot);
+    return snapshot;
+  }
+  for (size_t k = 0; k < g_wireless.size(); ++k) {
+    if (g_wireless[k] != node) continue;
+    // The controller's own state, as the phone says it now.
+    if (!said_before(0x5a1f11u + k))
+      logf("ikernel: the %s controller's properties are read (%s)", g_wireless_kind[k].c_str(),
+           who_of(node).c_str());
+    snapshot = props;
+    read_wireless(snapshot, g_wireless_kind[k]);
     return snapshot;
   }
   if (node != g_battery) return props;
@@ -1482,6 +1661,12 @@ void swap_end(Swap swap) {
 
 }  // namespace
 
+// Whether the radio controllers are published (iokit.h).
+bool g_wireless_on = true;
+
+// The file the app writes the names of the radio controllers into (iokit.h).
+std::string g_wireless_file;
+
 void reset_after_fork() {
   // Held, perhaps, by a thread that is not here; the swaps in it are the parent's to show.
   new (&g_swaps_lock) std::mutex();
@@ -1945,6 +2130,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       Value m;
       if (!parse_matching(ms, &m)) { out.ret = kIOReturnBadArgument; return true; }
       std::vector<int> found = match_all(m);
+      note_match(describe(m), found.size());
       ILOG(kMissing, "IOKit match %s -> %zu", describe(m).c_str(), found.size());
       if (rq.id == 2873 || rq.id == 2880) out.ports.push_back(object_port(found.empty() ? -1 : found[0]));
       else out.ports.push_back(iterator_port(found));
@@ -1958,6 +2144,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (parse_matching(ms, &m) && (type == "IOServiceFirstPublish" || type == "IOServicePublish" ||
                                      type == "IOServiceFirstMatch" || type == "IOServiceMatched"))
         found = match_all(m);
+      note_match(describe(m), found.size());
       ILOG(kMissing, "IOKit notification %s %s -> %zu", type.c_str(), describe(m).c_str(), found.size());
       out.ports.push_back(iterator_port(found));
       return true;

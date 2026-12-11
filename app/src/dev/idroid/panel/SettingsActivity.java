@@ -56,7 +56,7 @@ public final class SettingsActivity extends Activity {
     private TextView back, title;
     private LinearLayout body;
     private ScrollView scroll;
-    private TextView updateDetail, logsDetail, fitDetail, swiftuiDetail;
+    private TextView updateDetail, logsDetail, fitDetail, swiftuiDetail, wifiDetail, bluetoothDetail;
     private boolean checking, collecting;
     private Uri folder;                 // where the IPA files are looked for
     private final List<Uri> ipaUris = new ArrayList<>();
@@ -171,6 +171,10 @@ public final class SettingsActivity extends Activity {
                 v -> go(Page.INSTALL));
         g = group(null);
         swiftuiDetail = row(g, getString(R.string.settings_swiftui), swiftuiLabel(), v -> cycleSwiftui());
+        g = group(null);
+        wifiDetail = row(g, getString(R.string.settings_wifi), wifiLabel(), v -> toggleWifi());
+        bluetoothDetail = row(g, getString(R.string.settings_bluetooth), bluetoothLabel(), v -> toggleBluetooth());
+        g = group(null);
         row(g, getString(R.string.settings_restart), getString(R.string.settings_restart_detail), v -> restartIos());
         g = group(null);
         g = group(getString(R.string.settings_device));
@@ -372,12 +376,54 @@ public final class SettingsActivity extends Activity {
         android.widget.Toast.makeText(this, R.string.swiftui_restart_needed, android.widget.Toast.LENGTH_LONG).show();
     }
 
+    /** What the phone's Wi-Fi says: on, off, or that it is not known. */
+    private String wifiLabel() {
+        return radioLabel(Wireless.wifiState(this));
+    }
+
+    /** What the phone's Bluetooth says. */
+    private String bluetoothLabel() {
+        return radioLabel(Wireless.bluetoothState(this));
+    }
+
+    private String radioLabel(int state) {
+        if (state == 0) return getString(R.string.radio_off);
+        if (state == 1) return getString(R.string.radio_on);
+        return getString(R.string.radio_unknown);
+    }
+
+    /**
+     * Turns the phone's Wi-Fi on or off. Android's own switch needs a permission this app
+     * does not ask for, so the root's tools do it ("svc wifi enable"); what the guest's
+     * iOS says of it follows, the phone's state going to the kernel with the battery
+     * (BatteryLink) and the guest's frameworks reading it from there.
+     */
+    private void toggleWifi() {
+        final boolean on = Wireless.wifiState(this) != 1;
+        new Thread(() -> {
+            Wireless.setWifi(this, on);
+            runOnUiThread(() -> {
+                if (wifiDetail != null) wifiDetail.setText(wifiLabel());
+            });
+        }, "wifi-switch").start();
+    }
+
+    /** Turns the phone's Bluetooth on or off, the same way. */
+    private void toggleBluetooth() {
+        final boolean on = Wireless.bluetoothState(this) != 1;
+        new Thread(() -> {
+            Wireless.setBluetooth(this, on);
+            runOnUiThread(() -> {
+                if (bluetoothDetail != null) bluetoothDetail.setText(bluetoothLabel());
+            });
+        }, "bluetooth-switch").start();
+    }
+
     /**
      * Ends iOS: the panel's boot starts it anew, with the settings as they are now. The
      * walk over the processes takes a while as the app's user, so it is on a thread of its own.
      */
-    private void restartIos() {
-        android.widget.Toast.makeText(this, R.string.restart_ios_done, android.widget.Toast.LENGTH_LONG).show();
+    private void restartIos() {        android.widget.Toast.makeText(this, R.string.restart_ios_done, android.widget.Toast.LENGTH_LONG).show();
         new Thread(() -> {
             Kernel.shutdown();
         }, "restart-ios").start();

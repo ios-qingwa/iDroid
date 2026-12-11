@@ -566,6 +566,62 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 **运营商信号上游也是故意不做的**（`registry.go:437-440` 删掉 `baseband` 节点）：
 没有基带时 telephony 栈会按「只有 WiFi 的设备」回答，多填反而让 guest 以为有蜂窝网。
 
+### 2g-6. iOS 里的 Wi-Fi／蓝牙开关：根因，和这一版做的（0.4-4）
+
+**要的是「设置里的 Wi-Fi 和蓝牙开关真的能打开」。这一版把根因查实了，也把能做的
+部分做掉了；「Apple 的无线栈真的起来」这最后一步要一份设备上的日志。下面是事实。**
+
+**根因（一句话）：guest 里的 iOS 没有 Apple 的无线驱动，所以它的无线栈根本没起来，
+设置里的开关也就没有东西可谈。** 三条实测：
+
+1. **这个 guest 不装载任何 kext。** 本项目放进 guest 的东西全是用户态的：
+   `idroid-dns`（守护进程）、`guest/audio`（CoreAudio 的插件）、
+   `guest/camera`（MediaCapture 的 provider）、`guest/installer`（安装器）。
+   而 Apple 的 WLAN／蓝牙驱动（`AppleBCMWLAN.kext` 之类）是 **kext**，
+   `kernel/` 里也没有装 kext 的地方（`kext_request` 只出现在 MIG 的名字表里）。
+   ⇒ **驱动不存在，栈就绑不上。**
+2. **fwprep 是故意这样的**（`tools/fwprep/registry.go:494-501`）：删掉设备树的 `wlan`
+   节点，好让「查找 wifid 的服务」**立刻失败**，而不是让客户端永远等一个不来的芯片；
+   `launchd.go:321-323` 又把 `wifid`／`bluetoothd`／`WirelessRadioManager` 留在
+   `launchdCoreKeepLabels`（照旧启动），它们因此一直在等一个控制器。
+3. **guest 真的什么都没在读**（上一份真机日志 `logs-0938/ikernel.log`）：
+   - 119 个不同的「问过、但注册表里没有」的属性名里，**没有一个和无线有关**；
+   - guest 打开过的服务一共 15 个（APFS、KeyStore、SMC、显示、GPU、HID、网络栈、
+     电池……），**没有一个是无线控制器**；
+   - 设备树里的 `bluetooth`（`compatible = "bluetooth,n8"`）**在**，
+     可 guest 对它只问过一个通用音频属性 `aud-early-boot-critical`。
+
+**这一版做了什么：**
+
+| 改哪 | 改什么 |
+| --- | --- |
+| `kernel/iokit.cpp`（`note_match()`，新） | **「guest 匹配了什么」这行日志变成常开的**（原来只有 `--log missing` 才有）：`ikernel: IOKit match: {…} -> N`。这是量无线那条路的尺子 |
+| `kernel/iokit.cpp`（`add_wireless()`，新） | 补出**无线控制器**。类名不是猜的：**App 从 guest 自己的框架里读出来**（`Apple80211`、`CoreWLAN`、`WirelessRadioManager`、`IOBluetooth` 这些框架的字符串），写进 `files/wireless.txt`，内核照着发布；再把设备树里被 fwprep 删掉的 `wlan` 节点放回去。**只有在真的找到控制器时才放回去**——只有节点没有控制器的话，wifid 只会空等（上游删它的理由） |
+| `kernel/iokit.cpp`（`read_wireless()`，新） | 控制器上的属性按手机现在的状态给：`PowerState`（无线开关）、`SSID_STR`／`SSID`／`RSSI` |
+| `kernel/main.cpp` | 新增 `--no-wireless`：不发布这些东西，guest 回到原来的样子（开关死掉，但不挂） |
+| `app/.../Wireless.java`（新） | 扫 guest 的框架找控制器的类名并写给内核；**真的开关手机自己的无线**（`svc wifi enable/disable`、`cmd bluetooth_manager enable/disable`，root）；把框架的字符串和 guest 的 kext 清单交给日志 |
+| `app/.../SettingsActivity.java` | 设置页多两行：**Wi-Fi** 和 **蓝牙**。点一下就开关手机自己的无线，行里显示现在的状态 |
+| `app/.../LogShare.java` | 分享的日志里多三样：guest 无线框架的**字符串**（类名和选择子都在里面）、guest 的 **kext 清单**、guest 自己的日志 |
+
+**在真机上要看什么（这一版还没在真机上跑过）：**
+
+- `ikernel: IOKit registry: the wifi controller is added (<类名>)` —— 控制器建起来了，
+  **类名是 guest 自己的框架里的那个**；
+- `ikernel: IOKit registry: the device tree's wlan node is added` —— 节点放回去了，
+  guest 的 `wifid` 该起来了；
+- `ikernel: IOKit user client: <名字> (<类名>) type N` —— **guest 真的打开了那个控制器**。
+  这一行是关键：guest 肯打开它，说明它找对了；
+- `ikernel: IOKit call: <类名> (<名字>) selector N …` —— guest 对它说了什么
+  （Apple 私有的选择子就在这里，照着能实现）；
+- `ikernel: IOKit wants: <名字> of <控制器> (<类名>)` —— 它要哪些属性、而我们没有；
+- 分享的日志里 `guest-wireless.txt`：所有候选的类名（**这一份不用等设备回传**，
+  下一版就能把发布的名字收窄成一个）；`guest-extensions.txt`：guest 里到底有没有
+  Apple 的无线 kext。
+
+**还差一步**：Apple 的无线栈起来之后，它对控制器说的是 Apple **私有**的选择子
+（4 字节的 IOCTL）。内核现在把它们**记下来**（上面 `IOKit call:` 那几行），
+照着实现，开关就真的动。这一步要设备上的日志，所以这一版先把它量出来。
+
 ### 2h. 与官方 v0.4 的对齐（0.4-3）
 
 上游 `tiann/iDroid` 的 **v0.4** 是 `b3ab055`（`v0.3` 之后的 38 个提交）。**本 fork 现在的树
@@ -762,10 +818,13 @@ upstream/          官方 v0.3 APK 放这里（构建时取它的 GPU 组件、�
 ```
 kernel/resolv.cpp                      新增：把手机的 DNS 服务器写进 guest 的 resolv.conf
 kernel/resolv.h                        新增：接口声明
-kernel/main.cpp                        启动时写 resolv.conf；WiFi 接口的类型和标志（--wifi-if-type/--wifi-if-flags）
+kernel/main.cpp                        启动时写 resolv.conf；WiFi 接口的类型和标志（--wifi-if-type/--wifi-if-flags）；
+                                       不发布无线控制器（--no-wireless）
 kernel/iokit.cpp                       内核补出 AppleSmartBattery 节点；补出 IO80211Interface（WiFi 接口节点，
                                        带 SSID_STR / SSID / RSSI）；把 guest 写来的属性按
-                                       Apple 的 plist XML 解析；记下 guest 问过而没有的属性名
+                                       Apple 的 plist XML 解析；记下 guest 问过而没有的属性名；
+                                       记下 guest 匹配了什么（常开）；补出无线控制器与设备树的 wlan 节点
+kernel/iokit.h                         接口声明：无线控制器的开关，和它们名字的文件
 kernel/netif.h                         新增：WiFi 接口的类型和标志（类型是 Apple 的 nw_interface_type_t）
 kernel/bsd_net.cpp                     NECP 的接口列表：en0 的类型（WiFi）和标志（up、running）
 kernel/mig.cpp, kernel/mig.h           MIG 消息里的 OOL 描述符（官方那边直接跳过，我们记下它指向哪里）
@@ -784,7 +843,10 @@ app/src/.../Gpu.java                   SwiftUI 用不用 GPU 的开关（默认�
                                        provider 时，guest 的 cameracaptured 不给 GPU（上游提交）
 app/src/.../BatteryLink.java           把手机的电量、WiFi、蓝牙、亮度、运营商一起发给内核；
                                        WiFi 的名字用 root 读（Android 对没定位权限的 App 隐藏它）
-app/src/.../SettingsActivity.java      设置页：填充方式、装 IPA、SwiftUI GPU 开关、重启 iOS
+app/src/.../Wireless.java              新增：从 guest 自己的框架里读出无线控制器的类名（写给内核）；
+                                       真的开关手机自己的无线；把框架的字符串与 kext 清单交给日志
+app/src/.../SettingsActivity.java      设置页：填充方式、装 IPA、SwiftUI GPU 开关、Wi-Fi 与蓝牙的开关、
+                                       重启 iOS
 app/src/.../Installer.java             安装单个 IPA 的入口；加密的包用对话框说清楚
 app/src/.../MachO.java                 新增：读 Mach-O 的加密标志（哪个可执行文件被加密）
 app/AndroidManifest.xml                桌面上多一个「设置」图标（activity-alias）；读本机状态的权限；
@@ -934,7 +996,12 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
   屏幕的光现在是 Android 的亮度，iOS 的滑块不再动它
 - ⏳ **WiFi：这一版补上了接口本身**（`IO80211Interface` 节点 + NECP 里 WiFi 的类型和
   「up」的标志 + 手机真实的名字），见 2g-5。**状态栏的图标能不能亮还要看日志**
-- ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
+- 🔍 **iOS 里的 Wi-Fi／蓝牙开关：根因查实了**（0.4-4，见 2g-6）——**这个 guest 不装载
+  kext，Apple 的无线驱动不存在**，所以 guest 的无线栈根本没起来，设置里的开关也就没有
+  东西可谈；这一版补上了无线控制器（类名从 guest 自己的框架里读出来）、放回了设备树的
+  `wlan` 节点、把「guest 匹配了什么」变成常开的日志，**还差一步**：Apple 私有的选择子
+  要照着实现，那要设备上的日志
+- ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 119 个缺失属性名里一个都没有），
   要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
 **当前这一版：0.4-3**（SHA-256

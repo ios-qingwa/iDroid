@@ -169,6 +169,11 @@
     <string name="install_tap_to_install">点一下就装进 iOS</string>
     <string name="ipa_no_picker">这台设备上没有文件选择器。</string>
     <string name="settings_swiftui">SwiftUI 用 GPU 绘制</string>
+    <string name="settings_wifi">Wi-Fi</string>
+    <string name="settings_bluetooth">蓝牙</string>
+    <string name="radio_on">开</string>
+    <string name="radio_off">关</string>
+    <string name="radio_unknown">不知道</string>
     <string name="swiftui_gpu_on">开（实验：部分 App 会卡住）</string>
     <string name="swiftui_gpu_off">关（SwiftUI 用处理器绘制）</string>
     <string name="swiftui_restart_needed">重启 iOS 后生效。</string>

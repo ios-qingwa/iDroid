@@ -4,6 +4,7 @@
 // /System/Library/Caches/idroid/registry.bin, built by tools/fwprep/registry.go), matching,
 // properties in binary and XML form, iterators and user-client connections.
 #pragma once
+#include <string>
 #include "mig.h"
 
 namespace idroid::iokit {
@@ -21,5 +22,15 @@ uint64_t user_client_trap(const uint64_t* a);
 
 // In a fork's child: the display's swaps are shown by a thread of the parent's.
 void reset_after_fork();
+
+// Whether the radio controllers are published at all: the guest's wireless stack is
+// Apple's and there is no driver for it in this guest, so what is published is a stand-in
+// (iokit.cpp, add_wireless). With --no-wireless the guest is left as it was: its
+// frameworks find no controller, and the settings' Wi-Fi switch has nothing to talk to.
+extern bool g_wireless_on;
+
+// The file the app writes the names of the radio controllers into: the app's own
+// directory, beside the root (main.cpp), which it can write without root.
+extern std::string g_wireless_file;
 
 }  // namespace idroid::iokit

@@ -171,6 +171,11 @@
     <string name="install_tap_to_install">Tap to install it in iOS</string>
     <string name="ipa_no_picker">No file picker on this device.</string>
     <string name="settings_swiftui">SwiftUI on the GPU</string>
+    <string name="settings_wifi">Wi-Fi</string>
+    <string name="settings_bluetooth">Bluetooth</string>
+    <string name="radio_on">on</string>
+    <string name="radio_off">off</string>
+    <string name="radio_unknown">not known</string>
     <string name="swiftui_gpu_on">On (experimental: some apps freeze)</string>
     <string name="swiftui_gpu_off">Off (SwiftUI draws on the processor)</string>
     <string name="swiftui_restart_needed">Restart iOS for this to take effect.</string>

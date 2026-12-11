@@ -53,8 +53,33 @@ final class LogShare {
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
             logcat(out);
             for (String d : CRASH_DIRS) crashReports(out, new File(home, d));
+            guest(out, home);
         }
         return zip;
+    }
+
+    /**
+     * What the guest itself says about the radios: the strings of the frameworks that
+     * speak to them (the name of the controller is in there), the kexts the guest has (a
+     * real iPhone's wireless drivers are kexts, and this guest loads none), and the guest's
+     * own logs, which is where wifid and bluetoothd say what they wait for.
+     */
+    private static void guest(ZipOutputStream out, File home) throws IOException {
+        File root = new File(home, "root");
+        text(out, "guest-wireless.txt", Wireless.frameworkStrings(root));
+        text(out, "guest-extensions.txt", Wireless.extensions(root));
+        StringBuilder s = new StringBuilder();
+        for (String dir : new String[] {"var/log", "private/var/log"}) {
+            File d = new File(root, dir);
+            File[] fs = d.listFiles();
+            if (fs == null) continue;
+            Arrays.sort(fs);
+            for (File f : fs) {
+                s.append(dir).append('/').append(f.getName()).append(' ').append(f.length()).append('\n');
+                if (f.isFile() && f.length() > 0 && f.length() < (1 << 20)) tail(out, "guest/" + f.getName(), f, CRASH_TAIL);
+            }
+        }
+        text(out, "guest-log.txt", s.toString());
     }
 
     /** The share sheet, for an archive collect made. */
