@@ -26,6 +26,13 @@ struct Request {
   uint32_t data_size = 0;
   uint32_t nports = 0;
   uint32_t ports[8] = {};
+  // The out-of-line data the message carries: where it is and how long it is. MIG
+  // passes a structure that is too big to go in the message (a dictionary of
+  // properties, say) this way: the descriptor names the address it is at, and the
+  // bytes are still there, in the one who sent them.
+  uint32_t nool = 0;
+  uint64_t ool_addr[4] = {};
+  uint32_t ool_size[4] = {};
 };
 
 // Locates the inline data and the port descriptors of a request.

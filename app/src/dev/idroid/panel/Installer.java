@@ -66,17 +66,17 @@ final class Installer {
         ClipData clip = intent.getClipData();
         for (int i = 0; i < clip.getItemCount(); i++) {
             Uri u = clip.getItemAt(i).getUri();
-            if (u != null) worker.execute(() -> install(app, u));
+            if (u != null) worker.execute(() -> install(app, u, c));
         }
     }
 
     /** Installs one IPA file: the settings' file picker hands one over. */
     static void installFile(Context c, Uri u) {
         if (u == null) return;
-        worker.execute(() -> install(c.getApplicationContext(), u));
+        worker.execute(() -> install(c.getApplicationContext(), u, c));
     }
 
-    private static void install(Context c, Uri uri) {
+    private static void install(Context c, Uri uri, Context ui) {
         File inbox = new File(Kernel.home(c), "root/private/var/mobile/Media/iDroidInbox");
         String name = displayName(c, uri);
         if (name == null) name = String.valueOf(uri.getLastPathSegment());
@@ -95,7 +95,10 @@ final class Installer {
             if (found != 0) {
                 deleteAll(part);
                 if (found == 2 && culprit[0] != null && why[0] == R.string.ipa_encrypted)
-                    toast(c, c.getString(R.string.ipa_encrypted_in, name, culprit[0]));
+                    // A message this long does not fit in a toast: it says why the app
+                    // cannot run here and what to do about it, and it has to be read.
+                    say(ui, c.getString(R.string.ipa_encrypted_title),
+                        c.getString(R.string.ipa_encrypted_in, name, culprit[0]));
                 else if (found == 2) toast(c, c.getString(why[0], name));
                 else toast(c, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name));
                 return;
@@ -247,6 +250,27 @@ final class Installer {
     private static void toast(Context c, String text) {
         Log.w(TAG, text);
         new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, text, Toast.LENGTH_LONG).show());
+    }
+
+    /**
+     * A message that is too long for a toast: a dialog, so that it can be read and
+     * copied. A toast that long is gone before it is read, and this is the message
+     * that says why the app cannot run here and what to do about it.
+     */
+    private static void say(Context ui, String title, String text) {
+        Log.w(TAG, title + ": " + text);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                new android.app.AlertDialog.Builder(ui)
+                        .setTitle(title)
+                        .setMessage(text)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show();
+            } catch (Exception e) {
+                // No window to put a dialog in: the toast is what is left.
+                Toast.makeText(ui, text, Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private static void deleteAll(File f) {

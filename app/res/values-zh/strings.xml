@@ -118,6 +118,7 @@
     <string name="ipa_no_arm64">%1$s 里没有 arm64 的代码，这个 iOS 只跑 arm64。</string>
     <string name="ipa_encrypted">%1$s 被 App Store 加密（FairPlay）了：这个 iOS 里没有 SEP，解不开它。需要未加密的 IPA：用 Mac 的 Xcode 选「Sign to Run Locally」自己构建一个；或者用越狱 iPhone 装好这个应用后用 frida-ios-dump／bfdecrypt 脱壳导出；或者用已经脱壳好的 IPA 包。ipatool 从 App Store 下的包仍是加密的。</string>
     <string name="ipa_encrypted_in">%1$s 里的 %2$s 被 App Store 加密（FairPlay）了：这个 iOS 里没有 SEP，解不开它。换成未加密的包再装：用 Mac 的 Xcode 选「Sign to Run Locally」自己构建一个；或者用越狱 iPhone 装好后用 frida-ios-dump／bfdecrypt 脱壳导出；或者用已经脱壳好的 IPA 包。</string>
+    <string name="ipa_encrypted_title">装不了：这个 App 被 App Store 加密了</string>
     <string name="ipa_installed">%1$s 已经装进 iOS 了。</string>
     <string name="ipa_guest_says">iOS 说：%1$s</string>
 

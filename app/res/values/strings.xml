@@ -120,6 +120,7 @@
     <string name="ipa_no_arm64">No 64-bit ARM code in %1$s: this iOS runs on arm64 only.</string>
     <string name="ipa_encrypted">%1$s is encrypted by the App Store (FairPlay). This iOS has no SEP, so nothing here can decrypt it. An unencrypted IPA is needed: one you build yourself with the Sign to Run Locally of Xcode; one dumped from a jailbroken iPhone with frida-ios-dump or bfdecrypt; or one that is already decrypted. What ipatool downloads from the App Store is still encrypted.</string>
     <string name="ipa_encrypted_in">%2$s in %1$s is encrypted by the App Store (FairPlay). This iOS has no SEP, so nothing here can decrypt it. Use an unencrypted package instead: one you build yourself with the Sign to Run Locally of Xcode; one dumped from a jailbroken iPhone with frida-ios-dump or bfdecrypt; or one that is already decrypted.</string>
+    <string name="ipa_encrypted_title">Cannot install: the App Store encrypted this app</string>
     <string name="ipa_installed">%1$s is installed in iOS.</string>
     <string name="ipa_guest_says">iOS says: %1$s</string>
 

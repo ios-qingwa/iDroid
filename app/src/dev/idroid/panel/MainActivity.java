@@ -21,7 +21,7 @@ import android.window.OnBackInvokedDispatcher;
  */
 public final class MainActivity extends Activity {
     /** Wait before re-hiding unexpectedly visible bars so transient swipe peeks are not fought. */
-    private static final long IMMERSIVE_REHIDE_DELAY_MS = 2000;
+    private static final long IMMERSIVE_REHIDE_DELAY_MS = 250;
 
     private PanelLink link;
     private AudioLink sound;
@@ -307,6 +307,11 @@ public final class MainActivity extends Activity {
         super.onResume();
         applyImmersiveMode();
         String now = Immersive.state(this);
+        // What the system says about the bars, and what its policy is: a phone whose
+        // System UI does not read the policy keeps the bars away only while the app
+        // says so, and the log says which of the two this is.
+        android.util.Log.i("iDroid", "immersive: " + (now.isEmpty() ? "off" : now)
+                + ", policy_control: " + Immersive.policy(this));
         if (!now.equals(immersiveAtStart)) {
             // The settings changed the immersive mode: the window is made again, so that
             // the system applies its new policy to it.

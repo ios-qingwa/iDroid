@@ -409,6 +409,106 @@ guest 里的 iOS 要能读本机的状态，靠的是两段：
 
 顺带把 `Reader` 的读加了边界检查：字典不是按预期的样子来时，不能读过头。
 
+### 2g-3. 0.3-37 把 iOS 弄崩了：根因和修法
+
+**现象**（用户 2026-12-11 09:39 的日志，0.3-37）：iOS 起不来。`ikernel.log` 里
+**backboardd 连续三次 SIGSEGV**（pid 35/75/82，同一个 pc `0x25a65f318`，`x0 = 0`），
+随后 SpringBoard abort：
+
+```
+*** Terminating app due to uncaught exception 'NSInternalInconsistencyException',
+reason: 'failed to decode return value for statesForPredicate:descriptor:error:'
+```
+
+**根因是 0.3-37 自己加的那个背光服务**。三次崩溃的**前一行**都是同一句：
+
+```
+ikernel: IOKit wants: IODisplayParameters of AppleARMBacklight (AppleARMBacklight)
+```
+
+也就是说：guest 找到了我们新建的 `AppleARMBacklight`（靠 `backlight-control` 匹配上的），
+来问它 `IODisplayParameters`，**我们没有这个属性**，CoreBrightness 拿到 NULL，
+backboardd 在 NULL 上踩了空。对照 0.3-32 的日志（937 行）**一条 fault 都没有**。
+
+**这个服务该长什么样，不是猜的**，是照着公开逆向结论和参考实现改的：
+
+- `backlight-control` = true（guest 靠它匹配，参考实现也是这么写的）；
+- **`IODisplayParameters` = `{ "brightness": { "min": 0, "max": 65536, "value": 32768 } }`**
+  （数值是 32 位的；参考实现 `MiniAppleARMBacklight.cpp` 就是这么发布的）——
+  **这一条是 0.3-37 缺的，也是崩溃的直接原因**；
+- **设备树里本来就有面板自己的那套数**：`backlight` 节点 57 个属性
+  （`backlight-marketing-table`、`user-accessible-max-nits`（850 尼特）、`LmaxProduct`
+  （1200 尼特）、`LmidProduct`、`LminProduct`、`max-nit-value`、`DBVMax`/`DBVMin`…）。
+  这些数**整个搬进服务里**，guest 问服务还是问设备树，答的都是同一份；
+- **`backlight-calibration-parameters`**：新背光架构要的九个数（每个是值 × 65536），
+  用面板自己的数填（参考实现里少一个数，backboardd 就会读到一个 NULL）；
+- **user client 一律不开**：参考实现的 `newUserClient` 返回 `kIOReturnUnsupported`，
+  我们这里也把它从「接受的 client」里去掉；
+- **不再改 `disp0` 的 `Brightness_Scale`**：设备树里本来就有（15000.0），
+  0.3-37 把它改成了自己的值，那是不该动的。
+
+**顺带查清了一件一直卡着的事：guest 写的亮度值以前根本没送到我们手上。**
+
+XNU 的 IOKit 定义（`osfmk/device/device.defs`，iokit 子系统基址 2800）写着：
+
+```
+type io_buf_ptr_t = ^array[] of MACH_MSG_TYPE_INTEGER_8;
+routine io_registry_entry_set_properties(
+    registry_entry : io_object_t;
+    in  properties : io_buf_ptr_t, physicalcopy;
+    out result : kern_return_t);
+```
+
+`physicalcopy` 的数组**放不进消息里**，它跟着消息走，在**一个描述符**里说清
+「在哪个地址、多长」。而我们的消息解析器**把描述符直接跳过了**——所以字典一直在
+那儿，我们从来没看见过（0.3-37 的日志里只有一句
+`set_properties: 4 bytes that are not a dictionary`）。
+
+现在描述符里的**地址和长度被留下来**（`kernel/mig.h` 的 `ool_addr`/`ool_size`），
+字节从发出方自己的内存里读出来，再按 Apple 的 XML 格式（`OSUnserializeXML` 认的那一种：
+`<?xml?>` 包装、`<plist>` 包装、`<integer size="32">`）解析。读不出来时，
+**来的字节原样写进日志**（十六进制 + 文本），下一次就能照着改。
+
+**换算的单位也改了**：`backlight-level` 和 `brightness` 是滑块自己的刻度
+（0~65536，`0x8000` 是一半）；`brightness-nits` / `IOMFBBrightnessLevel` 是尼特
+（新架构给的是 16.16）；`DisplayBrightness` 是滑块的位置、不是亮度，**不拿来调屏**；
+`Brightness_Scale` 是刻度、不是亮度，也不拿来调屏。
+
+### 2g-4. 沉浸式：App 自己藏栏是有效的，系统策略在这台手机上不一定认
+
+用户说「沉浸式还是没有效果」。这次日志里的 `logcat` 给出了实情：
+
+- **App 确实把栏藏了**：`InsetsController: dev.idroid.panel.MainActivity hide:
+  statusBars navigationBars`（好几次）；
+- **系统策略也确实写进去了**：用户在设置里拨了开关，MainActivity 随后**重建**了
+  （`MainActivity@a41f549` → `@3656e93`），说明 `policy_control` 的状态变了，
+  App 才 `recreate()` 让系统对新窗口套用新策略；
+- 但**从屏幕边缘滑一下，栏还是出来**。
+
+这是**系统行为，不是 App 的 bug**：Android 15 以后
+`setSystemBarsBehavior(BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE)` 只管「藏起来之后
+怎么被临时叫出来」，**并不保证它们再也不出来**；`policy_control` 的
+`immersive.full` 是**各家 ROM 自己决定认不认**的隐藏开关，**小米／HyperOS 这类
+厂家的 ROM 常常只认一半甚至不认**。网上能找到的实测也是这个结论：AOSP／Pixel 认，
+三星／小米常常不认。
+
+所以这一版做的是**能做的**：
+
+- 栏被叫出来后**从 2 秒改成 0.25 秒**就重新藏（原来那 2 秒里用户看得见）；
+- **日志里写下系统自己怎么说**（`immersive: …, policy_control: …`），
+  下一次日志就能分清是「策略没写进去」还是「写进去了但这台机器不认」；
+- 保留上游带来的两侧/底部手势排除，和本 fork 的底部条带合成一份。
+
+**做不到的是**：让系统边缘手势**完全不叫出栏**——那要 ROM 认 `immersive.full`，
+App 没有别的办法。
+
+### 2g-5. 装不上 App：把「为什么」从 toast 变成对话框
+
+App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP，密钥在硬件里），
+这条早就写在 README 里，但它是**一条 toast**：那么长一段字，还没读完就没了，
+于是用户看到的就是「装不上」。现在它是一个**对话框**（带标题、可以选中复制），
+把三条可行的路子（Xcode 自己构建／越狱机脱壳导出／现成的已脱壳包）摆在那里。
+
 ### 2h. 上游这四天更新了什么（本 fork 已经带过来的）
 
 上游 `tiann/iDroid` 的 `main` 到了 `b70ce2a`，本 fork 从 `32bd119` 往上带了四个提交：

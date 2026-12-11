@@ -260,6 +260,18 @@ bool parse(Request& rq) {
         p += 12;
       } else {
         if (end - p < 16) return false;
+        // An out-of-line descriptor: the data is at the address it names (the
+        // descriptor is {address, deallocate, copy, pad, type, size}, the type being
+        // at the eleventh byte, as mach's own message.h has it).
+        if (p[11] == 1 /* MACH_MSG_OOL_DESCRIPTOR */ && rq.nool < 4) {
+          uint64_t addr;
+          uint32_t size;
+          memcpy(&addr, p, 8);
+          memcpy(&size, p + 12, 4);
+          rq.ool_addr[rq.nool] = addr;
+          rq.ool_size[rq.nool] = size;
+          rq.nool++;
+        }
         p += 16;  // OOL, OOL ports, guarded port
       }
     }

@@ -76,10 +76,24 @@ final class Immersive {
                 return false;
             }
             set(c, on);
+            // What the system says now: the setting is written, but a phone whose
+            // System UI does not read it will not keep the bars away whatever we
+            // write, so what it says afterwards is worth having in the log.
+            Log.i(TAG, "the immersive mode is " + (on ? "on" : "off") + ", the system says: " + policy(c));
             return true;
         } catch (Exception e) {
             Log.w(TAG, "root says no: " + e);
             return false;
+        }
+    }
+
+    /** What the system's own policy says, in full: it is what says whether it took. */
+    static String policy(Context c) {
+        try {
+            String v = Settings.Global.getString(c.getContentResolver(), "policy_control");
+            return v == null ? "(none)" : v;
+        } catch (RuntimeException e) {
+            return "(cannot read it: " + e + ")";
         }
     }
 
