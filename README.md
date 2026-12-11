@@ -276,6 +276,10 @@ immersive mode」），本 fork 已经带过来：系统栏被滑出来之后**�
 设置改了之后回到面板，App 会重建自己的窗口（`MainActivity.onResume` 里比较状态），
 这样系统才会把新的策略应用到它身上。
 
+装上之后要确认三件事：iOS 显示着的时候从顶部或底端往里滑，系统栏还会不会被带出来
+（带出来的话两秒后会自己回去）；左右边中间那两条返回手势是不是还给安卓（iOS 没起来时）；
+iOS 的画面是不是顶到了刘海里（`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`）。
+
 ### 2f. iOS 里的电量读不出来：根因与修法
 
 **根因不在内核，在那份复用的固件准备程序里。**
@@ -309,7 +313,19 @@ root 也能用**，不用重做 root、不用重编 Go。
   `ikernel: IOKit registry: the battery service is added (the root's own has none)`，
   装完把日志（设置 → 分享日志）发回来就能确认这条链通没通。
 
-### 2g. 本机的 WiFi / 蓝牙 / 亮度 / 运营商信号：链路已经通了，键名待实测
+**实测（2026-12-11，小米 15 Pro，装 0.3-26 / 0.3-32）**：这条链是真的通了。
+
+```
+ikernel: battery: 100%, on battery, status 3, 4208 mV, -1531 mA, 5677 mAh, 5 cycles
+ikernel: the battery's properties are read (AppleSmartBattery (AppleSmartBattery))
+ikernel: IOKit interest: IOGeneralInterest on AppleSmartBattery (AppleSmartBattery)
+```
+
+**iOS 的状态栏右上角已经显示绿色的电池图标和百分比**（截图确认：0.3-32 上是「97%」，
+和当时手机自己的电量对得上）。也就是说 `AppleSmartBattery` 这个节点在 guest 里是活的：
+powerd 注册了对它的兴趣通知，属性被读到，状态栏照着画。
+
+### 2g. 本机的 WiFi / 蓝牙 / 亮度 / 运营商信号：链路通了，guest 里有没有读者是实测出来的
 
 guest 里的 iOS 要能读本机的状态，靠的是两段：
 
@@ -317,30 +333,45 @@ guest 里的 iOS 要能读本机的状态，靠的是两段：
    蓝牙（开关）、亮度（百分比）、运营商（名字；普通 App 读不到就用 root 的
    `getprop gsm.operator.alpha`）读出来，**跟着电池那份记录一起发给内核**
    （`app/.../BatteryLink.java`，记录从 40 字节变成 128 字节，见 `kernel/hostlink.h`）。
-2. **内核把它交给 guest** —— 内核存着，并打进日志（`ikernel: phone state: ...`）。
+2. **内核把它交给 guest** —— 内核存着，并打进日志：
 
-**第 2 段还差最后一步：guest 用什么名字去读这些值。** 这个不能猜——iOS 的框架
-（`powerd`、`SpringBoard`、`GSSystemBrightness`、WiFi/蓝牙/电话各自的守护进程）各读各的，
-名字是 Apple 私有的，而我们**拿不到官方 iOS 27.2.1 的二进制**（固件是 App 网上下载的，
-root 卷是 AEA 加密的，没法 strings 出键名）。
+   ```
+   ikernel: phone state: wifi 1 (-46 dBm, 4 of 4, ""), bluetooth 2, brightness 7%, signal -1 of 4, carrier "中国移动"
+   ```
 
-所以这次加了**测量工具**：内核把 guest 询问过、但注册表里没有的**属性名**逐个写进
-`ikernel.log`（`kernel/iokit.cpp` 的 `note_wanted()`，每个名字只写一次）：
+**第 2 段缺的是 guest 用什么名字去读这些值。这个不能猜**——iOS 的框架各读各的，
+名字是 Apple 私有的。所以内核把 guest 询问过、但注册表里没有的**属性名**逐个写进
+`ikernel.log`（`kernel/iokit.cpp` 的 `note_wanted()`，每个名字每个节点只写一次），
+然后拿真机日志数了一遍（小米 15 Pro，0.3-32）：
 
-```
-ikernel: IOKit wants: CurrentBrightness
-ikernel: IOKit wants: AirPort
-```
+- guest 一共问了 **132 个**注册表里没有的名字；
+- **其中没有任何一个**和 WiFi / AirPort / SSID / 蓝牙 / 蜂窝 / 信号有关；
+- 与显示有关的消费者是有的：`disp0`（`IOMobileFramebufferShim`）被问了 **70 个**属性
+  （`DisplayAttributes`、`ColorElements`、`IOMFB*` 一大堆，还有 `Brightness_Scale`）；
+  `core-brightness` 被问了 `use-multi-curves`、`grimaldi-sampling-strategy`、
+  `hid-service-matching-mask`；`als`（环境光）被问了 `als-colorCfg`、`noMultiColorSupport`。
 
-下一轮拿到日志，就知道该把「亮度」「WiFi」「蓝牙」「信号」分别挂在哪些键上，
-而不是继续猜。装完 0.3-24 之后把日志发回来就行。
+**结论**：**guest 里没有 WiFi / 蓝牙 / 信号的读者**。不是键名猜错了，是那几套守护进程
+根本没起来——`tools/fwprep/registry.go` 故意删掉了设备树里的 `wlan` 和 `baseband` 节点，
+`launchd.go` 也把 `wifid`／`bluetoothd`／`CommCenter` 关掉了，因为没有硬件它们会一直
+重试、拖慢开机。所以「状态栏右上角那个 WiFi 图标亮起来」和「设置里列出周围的 WiFi」
+是两回事：前者要框架读得到状态（得先有那套服务），后者要真的模拟出 WiFi 硬件
+（`wifid` 要有真正的 802.11 传输层，量级大得多）。**这是模拟硬件的活，不是补一个键名的活。**
 
-另外要说明白的是：**guest 里没有 WiFi 芯片、没有蓝牙控制器、没有基带**
-（`tools/fwprep/registry.go` 故意删掉了设备树里的 `wlan` 和 `baseband` 节点，
-`launchd.go` 也把 `wifid`／`bluetoothd`／`CommCenter` 这些守护进程关掉了，
-因为没有硬件它们会一直重试、拖慢开机）。所以「状态栏右上角那个 WiFi 图标亮起来」
-和「设置里列出周围的 WiFi」是两回事：前者要框架读得到状态（本 fork 在做），
-后者要真的模拟出 WiFi 硬件（`wifid` 要有真正的 802.11 传输层，量级大得多）。
+**亮度是唯一有读者的**（guest 真的在问 `disp0` 和 `core-brightness`），所以这一条还在
+往下做，做法还是「先量再改」。这一版内核加了三样测量：
+
+- **开机时把设备树自己对这几个节点说的话原样写进日志**：`ikernel: DT disp0
+  (IOMobileFramebufferShim, plane 2): N properties`，然后每个属性一行
+  （`ikernel: DT core-brightness: use-multi-curves = ...`）；
+- **guest 打开过 user client 的服务列出来**（每个服务一行）：
+  `ikernel: IOKit user client: <名字> (<类>) type <类型>`；
+- **guest 在这些节点上的调用连同实参写下来**：`ikernel: IOKit call: IOMobileFramebufferShim
+  (disp0) selector 27 scalars[ 1 ] in 0 bytes ... out 3084/0`。同一个调用最多写 64 次，
+  免得每帧都调的调用把日志撑爆。
+
+**哪个调用带着亮度，看数字就能认出来**：一个 0..1 的 float，或者一个百分比，就是它。
+拿到那天的日志之后，就把该转发给宿主的转发出去（内核 → App → 安卓这边的窗口亮度）。
 
 ### 2h. 上游这四天更新了什么（本 fork 已经带过来的）
 
@@ -527,6 +558,21 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ⏳ **未在真机验证**：三个修复的实际效果待小米 15 Pro 实测；`share-root.sh` 的
   挪文件 + `chown`/`chcon` 走 20 GB 的实际耗时、移交后 SELinux 标签够不够 App
   读写，也要实测
+
+### 真机实测记录（小米 15 Pro / Android 17 / 1440×3200）
+
+- ✅ **iOS 起来了，画面正常**，GPU 硬渲染路径是通的（`gpu-host.log` 里 backboardd
+  一秒 90 帧上下）
+- ✅ **电量链通了**（2026-12-11，0.3-26 / 0.3-32）：`ikernel: battery: 100%, on battery,
+  status 3, 4208 mV, -1531 mA, 5677 mAh, 5 cycles`；powerd 注册了对 `AppleSmartBattery`
+  的兴趣通知；**iOS 状态栏右上角显示绿色电池图标和「97%」**（截图确认）
+- ✅ **宿主状态链通了**：`ikernel: phone state: wifi 1 (-46 dBm, 4 of 4, ""),
+  bluetooth 2, brightness 7%, signal -1 of 4, carrier "中国移动"`
+- ⏳ **沉浸模式待确认手感**（上游 `b70ce2a` 的两秒自动重隐 + 两侧手势排除）
+- ⏳ **亮度待定键名**：这一版内核已经带上了测量（设备树的原话、guest 开的 user client、
+  guest 的调用实参），拿到日志就能认出来
+- ⏳ **WiFi / 蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
+  要显示它们得模拟无线硬件，不是补键名的事
 
 ---
 
