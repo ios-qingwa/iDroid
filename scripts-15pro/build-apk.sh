@@ -15,8 +15,11 @@
 #                        the DNS bridge) and, when Go is missing, the firmware's
 #                        preparation
 #
-# The upstream package is the release v0.3, the one this tree is based on: the GPU
-# path, the speaker's driver and the guest's daemons in it are the current ones.
+# The upstream package is the release v0.4, the one this tree is based on: the GPU
+# path, the speaker's driver, the guest's daemons (the IPA installer's, the DNS
+# bridge and the camera provider), the Vulkan driver with its hooks and, when Go is
+# missing, the firmware's preparation all come from it. Taking v0.4's (not v0.3's)
+# is what brings that release's camera and its GPU fixes into the package.
 set -e
 cd "$(dirname "$0")/.."
 WS="$(pwd)"
@@ -29,7 +32,7 @@ JAR="$SDK/platforms/android-36/android.jar"
 NDK="${ANDROID_NDK:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
 export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK" ANDROID_NDK="$NDK"
 O="build/apk"
-UPSTREAM_APK="${UPSTREAM_APK:-$WS/upstream/iDroid-v0.3.apk}"
+UPSTREAM_APK="${UPSTREAM_APK:-$WS/upstream/iDroid-v0.4.apk}"
 UPSTREAM_DIR="$WS/upstream"
 
 [ -f "$JAR" ] || { echo "build-apk.sh: no android.jar at $JAR"; exit 1; }
@@ -37,7 +40,7 @@ UPSTREAM_DIR="$WS/upstream"
 [ -f "$UPSTREAM_APK" ] || {
   echo "build-apk.sh: no upstream APK at $UPSTREAM_APK"
   echo "  Get it:  sh scripts-15pro/fetch-upstream.sh"
-  echo "  (the release v0.3's package, checked against its SHA-256)"
+  echo "  (the release v0.4's package, checked against its SHA-256)"
   exit 1
 }
 
@@ -124,7 +127,7 @@ if command -v go >/dev/null 2>&1; then
   fi
 else
   echo "build-apk.sh: no Go: the firmware's preparation is the upstream one"
-  echo "  (the upstream v0.3's one installs from a local IPSW file too)"
+  echo "  (the upstream v0.4's one installs from a local IPSW file too, and knows the camera)"
 fi
 
 # ---- the parts taken from the upstream package ----------------------------------------
@@ -137,7 +140,13 @@ U="$UPSTREAM_DIR/extracted"
 cp "$U/lib/arm64-v8a/libgpuhost.so" "$O/lib/arm64-v8a/"
 cp "$U/lib/arm64-v8a/libreims_vgpu.so" "$O/lib/arm64-v8a/"
 cp "$U/lib/arm64-v8a/libreims_vgpu_compile.so" "$O/lib/arm64-v8a/"
-mkdir -p "$O/assets/gpu" "$O/assets/audio" "$O/assets/daemons"
+# The Vulkan driver and the hooks that go with it (v0.4's release carries them; the
+# host loads them only where it is told to use Turnip, gpu-host's --driver).
+for l in libidroid_vulkan.so libvulkan_freedreno.so libfile_redirect_hook.so \
+         libgsl_alloc_hook.so libhook_impl.so libmain_hook.so; do
+  if [ -f "$U/lib/arm64-v8a/$l" ]; then cp "$U/lib/arm64-v8a/$l" "$O/lib/arm64-v8a/"; fi
+done
+mkdir -p "$O/assets/gpu" "$O/assets/audio" "$O/assets/daemons" "$O/assets/camera"
 cp -R "$U/assets/gpu/reims-graphics.bundle" "$O/assets/gpu/"
 cp -R "$U/assets/audio/iDroidAudio.driver" "$O/assets/audio/"
 # The guest's daemons. The app puts what is in assets/daemons into the root's
@@ -146,6 +155,12 @@ cp -R "$U/assets/audio/iDroidAudio.driver" "$O/assets/audio/"
 # need a Mac), so they come from the upstream package.
 cp "$U/assets/daemons/idroid-installd" "$O/assets/daemons/"
 cp "$U/assets/daemons/idroid-dns" "$O/assets/daemons/"
+# The camera's provider: the guest's side of the capture (built with the iOS SDK,
+# scripts/build-camera.sh, needs a Mac). The app copies it into the root at every
+# boot and hands it to fwprep, which puts its services in the registry.
+if [ -f "$U/assets/camera/ISP.mediacapture" ]; then
+  cp "$U/assets/camera/ISP.mediacapture" "$O/assets/camera/"
+fi
 if [ "$FWPREP" = upstream ]; then
   cp "$U/lib/arm64-v8a/libfwprep.so" "$O/lib/arm64-v8a/"
   # the licenses of what it links, for the settings' license page (SettingsActivity)
@@ -154,7 +169,11 @@ if [ "$FWPREP" = upstream ]; then
   fi
 fi
 (cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
-  lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu assets/audio assets/daemons)
+  lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu assets/audio assets/daemons assets/camera)
+for l in libidroid_vulkan.so libvulkan_freedreno.so libfile_redirect_hook.so \
+         libgsl_alloc_hook.so libhook_impl.so libmain_hook.so; do
+  if [ -f "$O/lib/arm64-v8a/$l" ]; then (cd "$O" && $ZIP "base.apk" "lib/arm64-v8a/$l"); fi
+done
 (cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libfwprep.so)
 if [ -f "$O/assets/NOTICES.txt" ]; then
   (cd "$O" && $ZIP "base.apk" assets/NOTICES.txt)
