@@ -473,8 +473,8 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 
 ### 2h. 上游更新到了哪里（本 fork 已经带过来的）
 
-上游 `tiann/iDroid` 的 `main` 现在到了 `43c0b38`。本 fork 从 `32bd119` 往上带。最近这一批
-（上游在 `b70ce2a` 之后的 **19 个提交**）带过来 **16 个**，没带 3 个。
+上游 `tiann/iDroid` 的 `main` 现在到了 `6a5c6c1`。本 fork 从 `32bd119` 往上带。最近这一批
+（上游在 `b70ce2a` 之后的 **20 个提交**）带过来 **17 个**，没带 3 个。
 
 第一批（更早带过来的）：
 
@@ -485,7 +485,7 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 | `77df9aa` (#202) | 用 CPU 渲染时给 guest 加上 `CA_DISABLE_ASYNCHRONOUS=1` | 直接带过来。**这修的是 CPU 渲染下从 App 回桌面会让 backboardd abort**（本 fork 默认就关着 SwiftUI 的 GPU，CPU 渲染是常态） |
 | `2b1d2ed` (#237) | 探测 `PR_PAC_SET_ENABLED_KEYS`，不再要求 Linux 5.13 | 直接带过来（本机是 Android 17，内核比 5.13 新） |
 
-第二批（`b70ce2a` 之后的 19 个）：
+第二批（`b70ce2a` 之后的 20 个）：
 
 | 上游提交 | 带来什么 | 本 fork 的处理 |
 | --- | --- | --- |
@@ -506,6 +506,7 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 | `48adb0b` (#288) | 从上下边缘 5 mm 内落下的手指，按边缘落点处理（iOS 的 Home 滑动才认） | 直接带过来 |
 | `12e1b91` (#287) | iOS 的时区跟着 Android 的（`/var/db/timezone/localtime` 指向系统的时区） | 直接带过来 |
 | `43c0b38` (#147) | `setattrlist`／`fsetattrlist`／`setattrlistat` | 直接带过来 |
+| `6a5c6c1` (#303) | CI 的 PR 评审提示词 | 直接带过来（我们不用上游的 CI） |
 
 **没带的三个，原因是同一个：它们要重建本 fork 不重建的东西。**
 
