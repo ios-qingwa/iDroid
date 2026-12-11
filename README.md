@@ -471,20 +471,63 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 于是用户看到的就是「装不上」。现在它是一个**对话框**（带标题、可以选中复制），
 把三条可行的路子（Xcode 自己构建／越狱机脱壳导出／现成的已脱壳包）摆在那里。
 
-### 2h. 上游这四天更新了什么（本 fork 已经带过来的）
+### 2h. 上游更新到了哪里（本 fork 已经带过来的）
 
-上游 `tiann/iDroid` 的 `main` 到了 `b70ce2a`，本 fork 从 `32bd119` 往上带了四个提交：
+上游 `tiann/iDroid` 的 `main` 现在到了 `43c0b38`。本 fork 从 `32bd119` 往上带。最近这一批
+（上游在 `b70ce2a` 之后的 **19 个提交**）带过来 **16 个**，没带 3 个。
+
+第一批（更早带过来的）：
 
 | 上游提交 | 带来什么 | 本 fork 的处理 |
 | --- | --- | --- |
-| `b70ce2a` (#164) | 全屏加固：系统栏滑出来后自动重新隐藏（上游是 2 秒，本 fork 改成 0.25 秒）；两侧的系统返回手势排除 | 直接带过来；和本 fork 的**底部手势排除**合并成一份列表（两边各自设置会互相顶掉） |
+| `b70ce2a` (#164) | 全屏加固：系统栏滑出来后自动重新隐藏（上游是 2 秒，本 fork 改成 0.25 秒）；两侧的系统返回手势排除 | 直接带过来；和本 fork 的**底部手势排除**合并成一份列表（两边各自设置会互相顶掉）。后来这个「沉浸式模式」开关整个删掉了，见 2e |
 | `14f511a` (#204) | 内核补出 `AppleSMC` 的 keys 端点 | 直接带过来。**这修的正是上面记的「PerfPowerServices 一直占满一核」**：那个守护进程按索引一个个问 SMC 的键，没有这个服务它就永远问下去 |
 | `77df9aa` (#202) | 用 CPU 渲染时给 guest 加上 `CA_DISABLE_ASYNCHRONOUS=1` | 直接带过来。**这修的是 CPU 渲染下从 App 回桌面会让 backboardd abort**（本 fork 默认就关着 SwiftUI 的 GPU，CPU 渲染是常态） |
 | `2b1d2ed` (#237) | 探测 `PR_PAC_SET_ENABLED_KEYS`，不再要求 Linux 5.13 | 直接带过来（本机是 Android 17，内核比 5.13 新） |
 
-上游的 `d56e3d1`（Adreno 740 走 Mesa Turnip）和 `32bd119`（fwprep 的 LZVN）**没有整体合**：
-前者要 Rust 重编 GPU 二进制，后者要 Go 重编 fwprep，本机两者都没有，仍旧复用官方 v0.3
-包里的二进制。
+第二批（`b70ce2a` 之后的 19 个）：
+
+| 上游提交 | 带来什么 | 本 fork 的处理 |
+| --- | --- | --- |
+| `4842dcc` (#155) | iosurface 拒绝**所有** Apple lossless 格式（原来只拒绝 WebKit 要的两种） | 直接带过来 |
+| `d3cdbfc` (#220) | `pwritev`：带偏移的向量写 | 直接带过来 |
+| `21965d8` (#110) | GPU host 拆开 `Host::changed_` 的条件变量，去掉惊群 | 直接带过来（只是源码：GPU 二进制仍取官方 v0.3 的，见下面的说明） |
+| `4dd9653` (#149) | GPU 等显示面板把在飞的画面放掉 | 同上 |
+| `7f3a2b1` (#85) | subpass 路径上的圆角毛刺 | 同上；`gpu/patches/metal2vulkan.patch` 里只并入上游新增的两个 hunk，本 fork 自己删掉的三个（calibrated_timestamps 相关的）保持删除 |
+| `6a92751` (#154) | BGR10_XR 在一次多附件 pass 里不带 dual-source 的混合 | 直接带过来 |
+| `6cbc991` (#101) | 没有 Xcode 的 Metal 工具链时，从仓库里提交的 metallibs 构建 | 直接带过来 |
+| `dfff333` (#262) | ABI 测试（同一套程序在 XNU 和 ikernel 下各跑一遍）+ 一批向 XNU 对齐的内核修复（mincore／portsets／deadname／semaphore／volattr／getattrlist） | 直接带过来。ABI 的「期望值」是上游在 Mac 上录的，本机重录不了，只跑得了 guest 那一半 |
+| `905be2f` (#163) | Mali-G715／Mali-G2 Ultra NX 的硬渲染 | **没带**，原因见下 |
+| `45c3eed` (#271) | 「反馈问题」打开 GitHub 的 issue 选择器（问题报告／提问／建议），不再用带正文的 `issues/new` | 直接带过来。上游顺手删掉了 `Uri` 的 import，本 fork 的 IPA 选择器还在用它，补了回来 |
+| `dc8dda9` (#273) | KNOWN-ISSUES：v0.3 已知的问题里哪些 main 已经修好了 | 直接带过来 |
+| `b931d3a` (#278) | CI 少跑一些 | 直接带过来（我们不用上游的 CI） |
+| `530e5e5` (#224) | 面板扫描输出接受 RGBA16F 的 IOSurface | 直接带过来 |
+| `0a2e117` (#223) | 有向条件信号：等待者挂起之前先把信号保住 | 直接带过来 |
+| `48adb0b` (#288) | 从上下边缘 5 mm 内落下的手指，按边缘落点处理（iOS 的 Home 滑动才认） | 直接带过来 |
+| `12e1b91` (#287) | iOS 的时区跟着 Android 的（`/var/db/timezone/localtime` 指向系统的时区） | 直接带过来 |
+| `43c0b38` (#147) | `setattrlist`／`fsetattrlist`／`setattrlistat` | 直接带过来 |
+
+**没带的三个，原因是同一个：它们要重建本 fork 不重建的东西。**
+
+- `905be2f`（Mali 硬渲染）：要 Rust 重编 GPU 二进制才生效，而本 fork 的 GPU 组件取自官方
+  v0.3 的包（见「构建说明」）。它还要并进 `gpu/patches/metal2vulkan.patch` 的四千多行 Rust
+  diff —— 那个补丁文件在本 fork 里是**重基过的**（对着更新的 metal2vulkan 提交，并且删掉了
+  calibrated_timestamps 那三个 hunk），本机既没有 Rust 工具链也没有 metal2vulkan 的源码，
+  合并出来的结果没法验证，所以不并。
+- `a5770db`（小组件和壁纸）：要 Go 重编 `libfwprep.so`，本 fork 没有 Go，包里用的还是官方
+  v0.3 的 fwprep。只并 App 那一半，会让 App 去要 fwprep 没有准备出来的东西。
+- `08f453e`（相机接 Camera2）：同样要 Go 编译 `tools/fwprep/camera.go`（外加 iOS 侧的 provider
+  和预览层，要 Objective-C 工具链）。不并之后，iOS 的相机程序还是打不开摄像头，和上游加这个
+  功能之前一样。
+
+**GPU 那几个提交带来的东西，跑着的包里没有。** 它们改的是 GPU 的 Rust 源码和补丁文件；
+本 fork 只编 `kernel/`，包里那三个 `libgpuhost.so`／`libreims_vgpu*.so` 还是官方 v0.3 的。
+带上它们是为了让源码跟上上游，不是为了让手机上的 GPU 变快。
+
+再往前还有上游更早的两个提交没整体合，原因一样：`d56e3d1`（Adreno 740 走 Mesa Turnip）
+要 Rust 重编 GPU 二进制，`32bd119`（fwprep 的 LZVN 分段）要 Go 重编 fwprep，本机两者都没有，
+仍旧复用官方 v0.3 包里的二进制。本 fork 还把 Turnip 那条路整个删了（`gpu/host/vulkan_shim.c`
+和 `--driver`），因为这台机器的 Adreno 830 用手机自己的驱动就够了。
 
 ### 3. 卡顿：先确认 GPU 渲染有没有启动
 
@@ -541,20 +584,30 @@ upstream/          官方 v0.3 APK 放这里（构建时取它的 GPU 组件、�
 kernel/resolv.cpp                      新增：把手机的 DNS 服务器写进 guest 的 resolv.conf
 kernel/resolv.h                        新增：接口声明
 kernel/main.cpp                        启动时写 resolv.conf
-kernel/iokit.cpp                       内核补出 AppleSmartBattery 节点；记下 guest 问过而没有的属性名
+kernel/iokit.cpp                       内核补出 AppleSmartBattery 节点；补出 AppleARMBacklight（背光服务，带
+                                       IODisplayParameters 和面板自己的校准数据）；把 guest 写来的属性按
+                                       Apple 的 plist XML 解析；记下 guest 问过而没有的属性名
+kernel/mig.cpp, kernel/mig.h           MIG 消息里的 OOL 描述符（guest 写来的亮度字典就在里面）
 kernel/battery.h, kernel/battery.cpp   电池链：首发读数的窗口、手机的其它状态
-kernel/hostlink.h                      电池链的记录格式（40 → 128 字节）
+kernel/hostlink.h, kernel/hostlink.cpp 电池链的记录格式（40 → 128 字节）；把背光亮度转给宿主
 CMakeLists.txt                         加入 resolv.cpp
-app/src/.../MainActivity.java          excludeBottom() 手势排除区（按 dp）
-app/src/.../PanelView.java             homeSwipe() 识别并转交 iOS；画面按设置铺满屏幕
+app/src/.../MainActivity.java          excludeBottom() 手势排除区（按 dp）；自己把系统栏藏起来并守住
+app/src/.../PanelView.java             把 Home 滑动转交 iOS；画面按设置铺满屏幕
 app/src/.../PanelFit.java              新增：画面填充方式（拉伸/裁切/适应）
 app/src/.../BatteryLink.java           把手机的电量、WiFi、蓝牙、亮度、运营商一起发给内核
 app/src/.../SettingsActivity.java      设置页：填充方式、装 IPA、SwiftUI GPU 开关、重启 iOS
-app/src/.../Installer.java             安装单个 IPA 的入口
+app/src/.../Installer.java             安装单个 IPA 的入口；加密的包用对话框说清楚
+app/src/.../MachO.java                 新增：读 Mach-O 的加密标志（哪个可执行文件被加密）
 app/src/.../Gpu.java                   SwiftUI 用不用 GPU 的开关（默认关，同上游）
 app/AndroidManifest.xml                桌面上多一个「设置」图标（activity-alias）；读本机状态的权限
 app/res/values/strings.xml             新文案
 app/res/values-zh/strings.xml          新文案（中文）
+gpu/host/gpu-host.cpp, gpu/README.md   去掉 Mesa Turnip 那条路（Adreno 830 不需要它）
+gpu/patches/metal2vulkan.patch         重基到更新的 metal2vulkan 提交，并去掉 calibrated_timestamps
+device/15pro.env                       这台小米 15 Pro 的档案
+scripts-15pro/                         不依赖 Mac 的构建、安装、诊断脚本
+patches/                               相对上游的补丁导出
+README.md, README.upstream.md          本 fork 的说明；上游的说明放在旁边
 ```
 
 App 的 Java 代码只改上面这些，包名、端口、socket 名都是上游原样。
