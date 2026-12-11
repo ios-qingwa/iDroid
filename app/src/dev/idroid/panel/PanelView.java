@@ -418,6 +418,25 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     /**
+     * The brightness iOS asks for, in a thousandth. The phone's screen is the only light
+     * there is here, so the window is made as bright as iOS says: the slider of the
+     * Control Center is what decides how bright the screen is.
+     */
+    @Override
+    public void onBrightness(int permille) {
+        if (permille < 0 || permille > 1000) return;
+        post(() -> {
+            if (!(getContext() instanceof Activity)) return;
+            Window w = ((Activity) getContext()).getWindow();
+            if (w == null) return;
+            WindowManager.LayoutParams lp = w.getAttributes();
+            if (Math.abs(lp.screenBrightness - permille / 1000.0f) < 0.001f) return;
+            lp.screenBrightness = permille / 1000.0f;
+            w.setAttributes(lp);
+        });
+    }
+
+    /**
      * iOS draws `hz` times a second at most: this window asks for the mode of the screen that
      * refreshes so (the slowest that is fast enough, of those as large as the one it is in),
      * and the layer of the GPU's pictures for that rate. What the system gives is its to say.

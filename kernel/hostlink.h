@@ -11,6 +11,9 @@
 //   the panel's power: u32 'IDPW', u32 on, u32 refresh rate, u32 0 (off: the screen is dark
 //     whatever the last frame was; the rate, in Hz, is how often iOS draws at most, which
 //     is what the client's screen should refresh at: 0 from a server that does not say).
+//   the brightness iOS asks for: u32 'IDBR', u32 in a thousandth (0..1000, the phone's
+//     screen is as bright as this), u32 0, u32 0. It comes when the user moves the
+//     brightness slider, and the host is what the screen's light comes from.
 // Client to server, 20 bytes each:
 //   a touch change: u32 'IDTC', u32 finger, u32 phase (0 down, 1 move, 2 up, 3 cancel), f32 x,
 //     f32 y (0..1 across the panel, origin top left);
@@ -77,6 +80,10 @@ void battery_after_fork(bool child);
 
 // The panel is switched on or off (it starts on).
 void power(bool on);
+
+// The brightness iOS asks for, in a thousandth (0..1000): what the phone's screen is to
+// be as bright as. -1: not known (the guest has not said).
+void brightness(int permille);
 
 // The picture: what the framebuffer shows now, BGRA rows of bytes_per_row bytes. The link
 // reads it between lock and unlock (lock: false if there is none), when it is told the

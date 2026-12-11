@@ -23,6 +23,7 @@ final class PanelLink {
     private static final int KEY = 0x594B4449;    // 'IDKY'
     private static final int TIME = 0x4D544449;   // 'IDTM'
     private static final int NO_PICTURES = 0x504E4449;  // 'IDNP'
+    private static final int BRIGHTNESS = 0x52424449;  // 'IDBR'
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
     /** HID consumer page usages of the phone's buttons. */
@@ -34,6 +35,8 @@ final class PanelLink {
         void onPower(boolean on);
         /** How often iOS draws at most, a second: what this screen should refresh at. */
         void onRefreshRate(int hz);
+        /** The brightness iOS asks for, in a thousandth: the screen is to be this bright. */
+        void onBrightness(int permille);
         void onConnection(PanelLink source, boolean connected);
     }
 
@@ -112,6 +115,8 @@ final class PanelLink {
                     if (magic == POWER) {
                         if (b > 0) listener.onRefreshRate(b);
                         listener.onPower(a != 0);
+                    } else if (magic == BRIGHTNESS) {
+                        listener.onBrightness(a);
                     } else if (magic == FRAME && a > 0 && b > 0 && a <= 8192 && b <= 8192) {
                         int size = a * b * 4;
                         if (pixels == null || pixels.capacity() != size) pixels = ByteBuffer.allocate(size);

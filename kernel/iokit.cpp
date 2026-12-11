@@ -414,6 +414,7 @@ struct Node {
 std::vector<Node> g_nodes;
 int g_dt_root = -1;
 int g_battery = -1;  // the power source (kernel/battery.h)
+int g_backlight = -1;  // the backlight service, as iOS's CoreBrightness looks for it
 bool g_loaded = false;
 
 // A node's name and its class: which service asked is as much of the answer as
@@ -463,6 +464,133 @@ void dump_watched() {
     for (const auto& kv : n.props.dict)
       logf("ikernel: DT %s: %s = %s", n.name.c_str(), kv.first.c_str(), describe(kv.second).c_str());
   }
+}
+
+bool conforms(const Node& n, const std::string& cls);
+
+// The brightness a guest wrote, in a thousandth of the screen's light. The unit is
+// the key's: "brightness" is a float between 0 and 1 (or a number of hundredths),
+// "brightness-nits" is nits, "IOMFBBrightnessLevel" and "Brightness_Scale" are
+// 65536ths of a nit. What is written is written down, so that a unit that is not the
+// one here is read off the log instead of guessed at.
+int brightness_of(const char* key, const Value& v) {
+  if (v.t != Value::kNumber) return -1;
+  double d;
+  if (v.bits <= 32) {
+    float f;
+    memcpy(&f, &v.num, 4);
+    // A float between 0 and 1 is a brightness; anything else is a count.
+    d = (f > 0.0f && f <= 1.0f) ? f : static_cast<double>(static_cast<uint32_t>(v.num));
+  } else {
+    d = static_cast<double>(v.num);
+  }
+  if (!strcmp(key, "brightness")) {
+    if (d > 0.0 && d <= 1.0) return static_cast<int>(d * 1000.0 + 0.5);
+    if (d > 1.0 && d <= 1000.0) return static_cast<int>(d + 0.5);
+    return -1;
+  }
+  if (!strcmp(key, "brightness-nits")) {
+    if (d < 0.0 || d > 10000.0) return -1;
+    return static_cast<int>(d + 0.5);  // nits: a thousand at the top
+  }
+  // 65536ths of a nit: up to 65536 a fraction of the light, above that nits.
+  if (d < 0.0) return -1;
+  if (d <= 65536.0) return static_cast<int>(d * 1000.0 / 65536.0 + 0.5);
+  return static_cast<int>(d / 65536.0 + 0.5);
+}
+
+// A property of a node, made if it is not there.
+Value& prop_of(int node, const char* key) {
+  Value& props = g_nodes[node].props;
+  if (props.t != Value::kDict) props.t = Value::kDict;
+  for (auto& kv : props.dict)
+    if (kv.first == key) return kv.second;
+  props.dict.emplace_back(key, Value());
+  return props.dict.back().second;
+}
+
+// What a guest writes to a service: the brightness is the one that matters here. The
+// value goes back to the service it was written to (so that the guest reads what it
+// wrote) and the host is told (so that the phone's screen is as bright as iOS says).
+void take_properties(int target, const Value& props) {
+  for (const auto& kv : props.dict) {
+    const std::string& key = kv.first;
+    if (key != "brightness" && key != "brightness-nits" && key != "IOMFBBrightnessLevel" &&
+        key != "Brightness_Scale")
+      continue;
+    const int permille = brightness_of(key.c_str(), kv.second);
+    if (permille < 0) continue;
+    if (target >= 0 && target < static_cast<int>(g_nodes.size())) {
+      Value& slot = prop_of(target, key.c_str());
+      slot = kv.second;
+    }
+    logf("ikernel: the brightness is %d%% (%s)", permille, key.c_str());
+    hostlink::brightness(permille);
+  }
+}
+
+// The backlight, as iOS's CoreBrightness looks for it: a service that conforms to
+// "AppleARMBacklight" and has "backlight-control" set. The brightness is read and
+// written as a property of it ("brightness", "brightness-nits"), so the slider has
+// something to move; there is no such service here, which is why it does not. Added
+// here rather than by fwprep so that a root prepared before has it too.
+void add_backlight_service() {
+  int platform = -1;
+  uint64_t top = 0;
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    if (conforms(g_nodes[i], "AppleARMBacklight")) return;
+    if (platform < 0 && g_nodes[i].cls == "AppleARMPE") platform = static_cast<int>(i);
+    if (g_nodes[i].id > top) top = g_nodes[i].id;
+  }
+  if (platform < 0) return;
+  auto str = [](const char* s) {
+    Value v;
+    v.t = Value::kString;
+    v.s = s;
+    return v;
+  };
+  auto num = [](double d) {
+    Value v;
+    v.t = Value::kNumber;
+    v.bits = 64;
+    memcpy(&v.num, &d, 8);
+    return v;
+  };
+  auto flag = [](bool b) {
+    Value v;
+    v.t = Value::kBool;
+    v.b = b;
+    return v;
+  };
+  Node n;
+  n.name = n.cls = "AppleARMBacklight";
+  n.chain = {"AppleARMBacklight", "IOService", "IORegistryEntry", "OSObject"};
+  n.id = top + 1;
+  n.planes = 1;
+  n.props.t = Value::kDict;
+  n.props.dict = {{"IOClass", str("AppleARMBacklight")},
+                  {"IOProviderClass", str("IOResources")},
+                  {"IOMatchCategory", str("AppleARMBacklight")},
+                  {"IOUserClientClass", str("AppleARMBacklightUserClient")},
+                  {"backlight-control", flag(true)},
+                  {"brightness", num(0.5)},
+                  {"brightness-nits", num(500.0)}};
+  n.parent = platform;
+  g_nodes[platform].children.push_back(static_cast<int>(g_nodes.size()));
+  g_nodes.push_back(std::move(n));
+  g_backlight = static_cast<int>(g_nodes.size()) - 1;
+  // The framebuffer's own brightness level, which the guest asks for by that name:
+  // 65536ths of a nit, five hundred nits to begin with.
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    if (g_nodes[i].name != "disp0" || g_nodes[i].cls != "IOMobileFramebufferShim") continue;
+    Value& slot = prop_of(static_cast<int>(i), "Brightness_Scale");
+    slot.t = Value::kNumber;
+    slot.bits = 64;
+    const double level = 500.0 * 65536.0;
+    memcpy(&slot.num, &level, 8);
+    break;
+  }
+  logf("ikernel: IOKit registry: the backlight service is added");
 }
 
 int add_node(const Value& v, int parent) {
@@ -707,6 +835,7 @@ void load() {
   add_battery_service();  // the gauge's service, when the root's own registry has none
   add_network_stack();
   add_smc();  // the SMC's keys endpoint, so PerfPowerServices stops walking them
+  add_backlight_service();  // the backlight iOS's brightness slider moves
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
     if (conforms(g_nodes[i], "IOPMPowerSource")) g_battery = static_cast<int>(i);
   dump_watched();
@@ -968,11 +1097,24 @@ uint32_t iterator_port(std::vector<int> items) {
 class Reader {
  public:
   explicit Reader(const Request& rq) : p_(rq.data), end_(rq.data + rq.data_size) {}
-  uint32_t u32() { uint32_t v; memcpy(&v, p_, 4); p_ += 4; return v; }
-  uint64_t u64() { uint64_t v; memcpy(&v, p_, 8); p_ += 8; return v; }
+  uint32_t u32() {
+    if (end_ - p_ < 4) return 0;
+    uint32_t v;
+    memcpy(&v, p_, 4);
+    p_ += 4;
+    return v;
+  }
+  uint64_t u64() {
+    if (end_ - p_ < 8) return 0;
+    uint64_t v;
+    memcpy(&v, p_, 8);
+    p_ += 8;
+    return v;
+  }
   std::string cstr() {  // c_string[*:N]: offset, count, bytes (count includes the NUL)
     u32();
     uint32_t n = u32();
+    if (n > left()) return std::string();
     std::string s(reinterpret_cast<const char*>(p_), n);
     p_ += (n + 3) & ~3u;
     while (!s.empty() && s.back() == 0) s.pop_back();
@@ -980,10 +1122,12 @@ class Reader {
   }
   std::string inband() {
     uint32_t n = u32();
+    if (n > left()) return std::string();
     std::string s(reinterpret_cast<const char*>(p_), n);
     p_ += (n + 3) & ~3u;
     return s;
   }
+  size_t left() const { return p_ < end_ ? static_cast<size_t>(end_ - p_) : 0; }
   std::vector<uint64_t> scalars() {
     uint32_t n = u32();
     std::vector<uint64_t> v(n);
@@ -1017,6 +1161,32 @@ bool parse_matching(const std::string& s, Value* m) {
   if (!s.empty() && (static_cast<uint8_t>(s[0]) == 0xd3 || static_cast<uint8_t>(s[0]) == 0xd4))
     return BinParser(reinterpret_cast<const uint8_t*>(s.data()), s.size()).parse(m);
   return XmlParser(s).parse(m);
+}
+
+// The properties a guest writes to a service: they come as a dictionary, in one of
+// the ways MIG passes an object. Every one of them is tried; what comes is written
+// down when none of them fits, so that the way it comes can be read off the log.
+bool read_properties(const Request& rq, Value* out) {
+  {  // inband: a count and the bytes
+    Reader r(rq);
+    std::string blob = r.inband();
+    if (!blob.empty() && parse_matching(blob, out) && out->t == Value::kDict) return true;
+  }
+  {  // the same, with the offset MIG puts in front of a c_string
+    Reader r(rq);
+    std::string blob = r.cstr();
+    if (!blob.empty() && parse_matching(blob, out) && out->t == Value::kDict) return true;
+  }
+  {  // an address and a size: the dictionary is in this process's memory
+    Reader r(rq);
+    uint64_t addr = r.u64();
+    uint64_t size = r.u64();
+    if (addr && size && size <= (1u << 20) && vm::range_in_guest(addr, size)) {
+      std::string blob(reinterpret_cast<const char*>(addr), size);
+      if (parse_matching(blob, out) && out->t == Value::kDict) return true;
+    }
+  }
+  return false;
 }
 
 std::string describe(const Value& m) {
@@ -1970,7 +2140,18 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (rq.id == 2816 && kind == Kobj::kIoConnect && rq.kobj_data < g_conns.size() &&
           conforms(g_nodes[g_conns[rq.kobj_data].node], gpu::kServiceClass))
         gpu::close(g_conns[rq.kobj_data].type);
-      if (rq.id == 2828 || rq.id == 2821) out.u32(0);  // result
+      if (rq.id == 2828 || rq.id == 2821) {
+        // What the guest writes to a service: the brightness is the one that matters.
+        int target = node;
+        if (rq.id == 2821 && kind == Kobj::kIoConnect && rq.kobj_data < g_conns.size())
+          target = g_conns[rq.kobj_data].node;
+        Value props;
+        if (read_properties(rq, &props))
+          take_properties(target, props);
+        else
+          logf("ikernel: IOKit set_properties: the properties do not come as a dictionary");
+        out.u32(0);  // result
+      }
       return true;
     case 2831:  // io_service_get_busy_state
       out.u32(0);
