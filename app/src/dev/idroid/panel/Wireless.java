@@ -40,6 +40,8 @@ final class Wireless {
     private static final String TAG = "iDroid";
     /** How many controllers are published at most: each is a service in the registry. */
     private static final int MAX_CONTROLLERS = 16;
+    /** How much of a framework is read: the names of the controllers are in its strings. */
+    private static final long MAX_SCAN = 16L << 20;
 
     private Wireless() {}
 
@@ -169,7 +171,7 @@ final class Wireless {
     private static List<String> strings(File f) {
         List<String> out = new ArrayList<>();
         try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
-            long len = r.length();
+            long len = Math.min(r.length(), MAX_SCAN);
             byte[] buf = new byte[1 << 16];
             StringBuilder cur = new StringBuilder();
             for (long off = 0; off < len; ) {
@@ -232,6 +234,8 @@ final class Wireless {
      *
      * Reading the frameworks is a walk over tens of megabytes, so what it finds is kept,
      * and read again when the firmware is prepared anew (the root is newer than the file).
+     * The file is written even when nothing was found: that is what keeps the walk from
+     * happening at every boot.
      */
     static void writeForKernel(Context c) {
         File home = Kernel.home(c);
@@ -239,10 +243,6 @@ final class Wireless {
         File out = new File(home, "wireless.txt");
         if (out.isFile() && out.lastModified() >= root.lastModified()) return;
         List<String> lines = controllers(root);
-        if (lines.isEmpty()) {
-            Log.i(TAG, "no radio controller is named in the guest's frameworks");
-            return;
-        }
         try (FileWriter w = new FileWriter(out)) {
             for (String line : lines) w.write(line + "\n");
             Log.i(TAG, "the radio controllers' names: " + lines);
