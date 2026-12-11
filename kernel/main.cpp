@@ -17,6 +17,7 @@
 #include "commpage.h"
 #include "loader.h"
 #include "log.h"
+#include "netif.h"
 #include "path.h"
 #include "resolv.h"
 #include "signals.h"
@@ -40,6 +41,7 @@ void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
           "[--panel-port N] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... "
+          "[--wifi-if-type N] [--wifi-if-flags M] "
           "[--scratch DIR] [--battery-socket PATH] "
           "/guest/program [args...]\n");
   exit(2);
@@ -130,6 +132,17 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--gpu-record") && i + 1 < argc) gpu_record = argv[++i];
     else if (!strcmp(argv[i], "--gpu") && i + 1 < argc) gpu_host = argv[++i];
     else if (!strcmp(argv[i], "--gpu-not") && i + 1 < argc) gpu::keep_from(argv[++i]);
+    else if (!strcmp(argv[i], "--wifi-if-type") && i + 1 < argc) {
+      // The type of the guest's interface in the list's own numbers: the one that means
+      // Wi-Fi (kernel/netif.h). Which numbering the list uses could not be checked here,
+      // so it can be put right from the device.
+      const long v = strtol(argv[++i], nullptr, 0);
+      if (v >= 0 && v <= 255) net::g_if_type = static_cast<uint32_t>(v);
+    }
+    else if (!strcmp(argv[i], "--wifi-if-flags") && i + 1 < argc) {
+      const long v = strtol(argv[++i], nullptr, 0);
+      if (v >= 0 && v <= 0xffff) net::g_if_flags = static_cast<uint32_t>(v);
+    }
     else if (!strcmp(argv[i], "--scratch") && i + 1 < argc) scratch = argv[++i];
     else if (!strcmp(argv[i], "--only") && i + 1 < argc) snprintf(g_log_only, sizeof g_log_only, "%s", argv[++i]);
     else usage();

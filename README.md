@@ -471,6 +471,77 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 于是用户看到的就是「装不上」。现在它是一个**对话框**（带标题、可以选中复制），
 把三条可行的路子（Xcode 自己构建／越狱机脱壳导出／现成的已脱壳包）摆在那里。
 
+### 2g-5. WiFi：把「本机正在用的这个网络」显示出来（这一版做了什么）
+
+**先说这一版不做的是什么。** 它**不做**「设置里列出周围的 WiFi」「能连能断」——
+那要真的模拟一块无线芯片（`wifid` 要有真正的 802.11 传输层，`airportd` 要能扫描），
+上游是**故意**不做的：`tools/fwprep/registry.go` 删掉设备树里的 `wlan` 节点，
+`launchd.go` 把 `wifid` 关掉——没有芯片时那些服务只会一直重试、拖慢开机。
+
+它做的是更基本、也更贴近「状态栏右上角那个图标」的那件事：
+**让 iOS 知道本机正连着一个 WiFi 网络，并且知道那是哪个网络。**
+网络本来就通（走手机的协议栈，DNS 由本 fork 的 resolver 转发），
+缺的是 **guest 侧那一层「这是一个 WiFi 接口」**。
+
+**根因有三个，都能核实：**
+
+1. **guest 的注册表里根本没有网络接口节点。**
+   `kernel/iokit.cpp` 的 `add_network_stack()` 里自己写着：
+   *"With the service and no IONetworkInterface to name, the key comes at once"*。
+   iOS 的 `SCNetworkInterfaceCopyAll`（设置里的 WiFi 页、状态栏的图标）枚举的是
+   **符合 `IONetworkInterface` 的服务**，而这里一个都没有——接口只是内核 NECP 里的
+   一个虚构（`kernel/bsd_net.cpp`），没有自己的注册表条目。
+2. **NECP 的接口列表里，类型和标志都填反了。**
+   上游给 `en0` 填的类型是 **3**、标志是 **0x1400**；给 `lo0` 填的类型是 **1**。
+   类型用的是 Apple 自己的 `nw_interface_type_t`
+   （`Network.framework/Headers/interface.h`：other 0、**WiFi 1**、cellular 2、**wired 3**、
+   loopback 4），于是上游等于在说「**本机的网络是一根网线，回环才是 WiFi**」——
+   两个正好是对方的。标志用的是内核的 `IFF_*`（`usr/include/net/if.h`：`IFF_UP` 0x1、
+   `IFF_RUNNING` 0x40、`IFF_BROADCAST` 0x2、`IFF_MULTICAST` 0x8000、`IFF_LINK0` 0x1000），
+   而 0x1400 里**既没有 `IFF_UP` 也没有 `IFF_RUNNING`**——接口是「断的」。
+3. **手机的 WiFi 名字从来没到过 guest。**
+   安卓侧一直在读（`BatteryLink.java`），但 Android 对没有定位权限的 App 隐藏 SSID，
+   `getSSID()` 返回 `<unknown ssid>`（上一份真机日志里那一行确实是 `wifi 1 (-46 dBm,
+   4 of 4, "")`，名字是空的）；内核那边 `battery.cpp` 只把它打进日志，
+   `iokit.cpp` 的 `read_battery()` 只把电池的键盖到 `AppleSmartBattery` 上。
+
+**这一版改了什么：**
+
+| 改哪 | 改什么 |
+| --- | --- |
+| `kernel/iokit.cpp`（`add_network_interface()`，新） | 在 `IOResources` 下补一个 `IO80211Interface` 节点（类链 `IO80211Interface` → `IONetworkInterface` → `IOInterface` → `IOService` → `IORegistryEntry` → `OSObject`），属性有 `IOClass`／`IOMatchCategory`／`BSD Name`=en0／`IOInterfaceNamePrefix`=en／`IOPrimaryInterface`=true，外加 `SSID_STR`／`SSID`／`RSSI` |
+| `kernel/iokit.cpp`（`read_wifi()`，新） | 读属性时把这三个键按手机当前的状态盖上去：`SSID_STR` 是 guest 的 CurrentNetworkInfo 用的那个名字，`SSID` 是同样的字节，`RSSI` 是 dBm（32 位，保留负号） |
+| `kernel/bsd_net.cpp` | NECP 的接口列表：`en0` 的类型从 3（wired）改成 **1（WiFi）**，标志从 0x1400 改成 **0x9043**（UP｜RUNNING｜BROADCAST｜MULTICAST｜LINK0）；`lo0` 的类型从 1 改成 **4（loopback）** |
+| `kernel/netif.h`（新） | 这两个数的来龙去脉，以及还能从设备上改的办法 |
+| `kernel/main.cpp` | 新增 `--wifi-if-type N`／`--wifi-if-flags M`：类型到底用 framework 的编号（1）还是注册表的编号（71）没法在这里核实，做成参数，猜错了在设备上改就行，不用重编 |
+| `app/.../BatteryLink.java` | 名字改用 root 读（`iw dev wlan0 link` → `cmd wifi status` → `dumpsys wifi`），在单独的线程上问，不占 App 自己的 |
+
+**装上以后要看什么（这一版还没在真机上跑过）：**
+
+- `ikernel.log` 里找 `ikernel: IOKit registry: the network interface is added (en0, a
+  Wi-Fi one)`——节点建起来了；
+- 找 `ikernel: the network interface's properties are read (...)`——guest 真的在读它；
+- 找 `ikernel: IOKit wants: <名字> of en0 (IO80211Interface)`——**guest 问过、注册表里
+  没有的名字**，那才是下一步该补什么键的依据（`note_wanted()` 每个名字每个节点只写一次）；
+- 找 `ikernel: phone state: wifi 1 (-46 dBm, 4 of 4, "你的WiFi名字")`——安卓侧的名字读到了。
+
+**状态栏那个图标能不能亮，现在还不能保证**：接口节点和类型/标志是能做的部分，
+剩下的要看 guest 实际读什么。上面的 `IOKit wants` 那几行就是量它的尺子。
+
+**蓝牙这一版只写文档，不做。** 根因和 WiFi 同源：
+`tools/fwprep/registry.go` 删掉 `wlan` 节点，`launchd.go` 把 `wifid`、`bluetoothd`、
+`WirelessRadioManager` 归在「会在 `bootstrap_look_up` 上死循环」那一类
+（`launchdCoreKeepLabels`，`tools/fwprep/launchd.go:292-333`）；
+设备树里 `bluetooth`（`compatible = "bluetooth,n8"`）、`mapper-apcie2-bt`、`btm`、
+`bluetooth-pcie` 这些节点**在**，但**没有驱动**：没有 HCI 传输层，iOS 的蓝牙栈绑不上。
+上一份真机日志里 1075 条 `IOKit wants` 中，关于 wlan/bt 节点的只有一条
+`aud-early-boot-critical`（通用音频属性）——**guest 里没有任何人在读蓝牙的状态**。
+蓝牙要的是「模拟一个蓝牙控制器」（HCI 传输 + iOS 蓝牙栈能绑上去），
+比 WiFi 的「显示这一层」大得多，所以留到以后。
+
+**运营商信号上游也是故意不做的**（`registry.go:437-440` 删掉 `baseband` 节点）：
+没有基带时 telephony 栈会按「只有 WiFi 的设备」回答，多填反而让 guest 以为有蜂窝网。
+
 ### 2h. 上游更新到了哪里（本 fork 已经带过来的）
 
 上游 `tiann/iDroid` 的 `main` 现在到了 `6a5c6c1`。本 fork 从 `32bd119` 往上带。最近这一批

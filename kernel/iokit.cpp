@@ -456,6 +456,7 @@ std::vector<Node> g_nodes;
 int g_dt_root = -1;
 int g_battery = -1;  // the power source (kernel/battery.h)
 int g_backlight = -1;  // the backlight service, as iOS's CoreBrightness looks for it
+int g_wifi = -1;  // the network interface, as SystemConfiguration enumerates it
 bool g_loaded = false;
 
 // A node's name and its class: which service asked is as much of the answer as
@@ -839,6 +840,125 @@ void add_network_stack() {
   g_nodes.push_back(std::move(n));
 }
 
+// A value of a kind: a string, a number, a flag.
+Value str_value(const char* s) {
+  Value v;
+  v.t = Value::kString;
+  v.s = s;
+  return v;
+}
+Value num_value(uint64_t n, uint32_t bits = 64) {
+  Value v;
+  v.t = Value::kNumber;
+  v.bits = bits;
+  v.num = n;
+  return v;
+}
+Value flag_value(bool b) {
+  Value v;
+  v.t = Value::kBool;
+  v.b = b;
+  return v;
+}
+
+// A property: set, or the one that is there replaced.
+void set_prop(Value& dict, const char* key, Value v) {
+  for (auto& kv : dict.dict)
+    if (kv.first == key) {
+      kv.second = std::move(v);
+      return;
+    }
+  dict.dict.emplace_back(key, std::move(v));
+}
+
+// The guest's network interface, as the registry has to have it for iOS to know that the
+// phone is on a network.
+//
+// SCNetworkInterfaceCopyAll (the Settings' Wi-Fi page, the status bar's glyph) enumerates
+// the services that conform to IONetworkInterface, and there is none: the interface
+// itself is the kernel's NECP fiction (bsd_net.cpp), with no registry entry of its own.
+// Without an entry, nothing in iOS can say that the phone is connected, so nothing shows
+// it. The network stack's service is there (add_network_stack), but it names no
+// interface.
+//
+// Published as a Wi-Fi interface (IO80211Interface), with the phone's own state: the
+// network Android says it is on, and that network's signal. The Wi-Fi stack itself is
+// not there: no wireless controller is emulated, and launchd does not load wifid (the
+// firmware's preparation drops the device tree's wlan node, so that the lookups of its
+// services fail at once instead of waiting for a chip that never comes). So this is not
+// a Wi-Fi that scans and associates. It is the phone's Wi-Fi, shown: the network works,
+// through the host's stack, and this says which network it is.
+//
+// What the guest asks for and this does not have is written down (note_wanted), so that
+// what to publish next is measured and not guessed.
+void add_network_interface() {
+  int resources = -1;
+  int interface = -1;
+  uint64_t top = 0;
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    if (interface < 0 && conforms(g_nodes[i], "IONetworkInterface")) interface = static_cast<int>(i);
+    if (resources < 0 && g_nodes[i].cls == "IOResources") resources = static_cast<int>(i);
+    if (g_nodes[i].id > top) top = g_nodes[i].id;
+  }
+  if (interface < 0) {
+    if (resources < 0) return;
+    Node n;
+    n.name = "en0";
+    n.cls = "IO80211Interface";
+    n.chain = {"IO80211Interface", "IONetworkInterface", "IOInterface", "IOService", "IORegistryEntry",
+                "OSObject"};
+    n.id = top + 1;
+    n.planes = 1;
+    n.props.t = Value::kDict;
+    n.parent = resources;
+    interface = static_cast<int>(g_nodes.size());
+    g_nodes[resources].children.push_back(interface);
+    g_nodes.push_back(std::move(n));
+  }
+  Node& n = g_nodes[interface];
+  // The interface as the registry has to say it: the name the BSD list gives it, that it
+  // is the primary one, and that it is a Wi-Fi one.
+  set_prop(n.props, "IOClass", str_value("IO80211Interface"));
+  set_prop(n.props, "IOMatchCategory", str_value("IO80211Interface"));
+  set_prop(n.props, "IOProviderClass", str_value("IOResources"));
+  set_prop(n.props, "BSD Name", str_value("en0"));
+  set_prop(n.props, "IOInterfaceNamePrefix", str_value("en"));
+  set_prop(n.props, "IOPrimaryInterface", flag_value(true));
+  // The phone's own state, overlaid when the properties are read (read_wifi): the network
+  // Android says it is on, as the string and as the bytes (the CurrentNetworkInfo's own
+  // two names for it), and that network's signal.
+  set_prop(n.props, "SSID_STR", str_value(""));
+  set_prop(n.props, "SSID", str_value(""));
+  set_prop(n.props, "RSSI", num_value(0, 32));
+  g_wifi = interface;
+  logf("ikernel: IOKit registry: the network interface is added (en0, a Wi-Fi one)");
+}
+
+// The phone's Wi-Fi, as the interface's properties say it: the network it is on and that
+// network's signal.
+//
+// Android tells the app (BatteryLink), the app tells the kernel (kernel/battery.h), and the
+// guest's frameworks ask the registry for it by name. The name is the one the guest's
+// CurrentNetworkInfo gives as "SSID_STR" (the string) and "SSID" (the same bytes); the
+// signal is "RSSI", in dBm.
+//
+// The names that are asked for and not here are written down (note_wanted), so that what
+// to publish next is measured instead of guessed.
+void read_wifi(Value& props) {
+  battery::Report r;
+  int64_t full;
+  if (!battery::current(&r, &full)) return;
+  // The name, as the string and as the bytes.
+  set_prop(props, "SSID_STR", str_value(r.ssid));
+  Value data;
+  data.t = Value::kData;
+  data.s = r.ssid;
+  set_prop(props, "SSID", std::move(data));
+  // The signal, in dBm (it is negative; the value is a number, so it keeps its sign).
+  set_prop(props, "RSSI",
+           num_value(static_cast<uint32_t>(static_cast<int32_t>(r.wifi_rssi)), 32));
+}
+
 // The battery's gauge, as fwprep's batteryService() writes it (tools/fwprep/registry.go):
 // an AppleSmartBattery, an IOPMPowerSource that powerd matches and reads, with the
 // BatteryData the gauge's own readers take.
@@ -986,6 +1106,7 @@ void load() {
   add_accelerator();
   add_battery_service();  // the gauge's service, when the root's own registry has none
   add_network_stack();
+  add_network_interface();  // the interface iOS's networks are named after
   add_smc();  // the SMC's keys endpoint, so PerfPowerServices stops walking them
   add_backlight_service();  // the backlight iOS's brightness slider moves
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
@@ -1050,6 +1171,13 @@ void read_battery(Value& props) {
 
 const Value& node_properties(int node, Value& snapshot) {
   const Value& props = g_nodes[node].props;
+  if (node == g_wifi) {
+    // The interface's own state, as the phone says it now.
+    if (!said_before(0x5a1f10u)) logf("ikernel: the network interface's properties are read (%s)", who_of(node).c_str());
+    snapshot = props;
+    read_wifi(snapshot);
+    return snapshot;
+  }
   if (node != g_battery) return props;
   if (!said_before(0xba77e4u)) logf("ikernel: the battery's properties are read (%s)", who_of(node).c_str());
   snapshot = props;

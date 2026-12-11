@@ -21,6 +21,7 @@
 #include "kevent.h"
 #include "log.h"
 #include "memobj.h"
+#include "netif.h"
 #include "trap.h"
 #include "vm.h"
 
@@ -389,6 +390,10 @@ Sys necp_action(const uint64_t* a) {
   if (a[3] && !vm::range_in_guest(a[2], a[3])) return Sys::fail(d::EFAULT_);
   if (size && !vm::range_in_guest(a[4], size)) return Sys::fail(d::EFAULT_);
   if (a[1] == 9) {  // COPY_INTERFACE
+    // The list of the interfaces, as Network.framework's struct if_id: the name, the
+    // index, the generation, the type, the delegate, the flags and the MTU. The phone's
+    // interface is the network it is on: a Wi-Fi one, up (kernel/netif.h has the numbers
+    // and says how they can be put right from the device).
     struct Interface {
       char name[16];
       uint32_t index, generation, type, delegate, flags, mtu;
@@ -397,8 +402,11 @@ Sys necp_action(const uint64_t* a) {
     uint32_t req_index = 0;
     memcpy(&req_index, id, sizeof req_index);
     Interface iface{};
-    if (req_index == kInterfaceIndex) iface = {"en0", kInterfaceIndex, 1, 3, 0, 0x1400, 1500};
-    else if (req_index == 1) iface = {"lo0", 1, 1, 1, 0, 0, 16384};
+    if (req_index == kInterfaceIndex)
+      iface = {"en0", kInterfaceIndex, 1, idroid::net::g_if_type, 0, idroid::net::g_if_flags, 1500};
+    // The loopback is a loopback: it used to have the number of a Wi-Fi link (1), and the
+    // Wi-Fi one had the number of a wired one (3) (kernel/netif.h).
+    else if (req_index == 1) iface = {"lo0", 1, 1, 4, 0, 0, 16384};
     else return Sys::fail(d::ENOENT_);
     memset(buf, 0, size);
     memcpy(buf, &iface, sizeof iface);
@@ -587,3 +595,11 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
   }
 }
 }  // namespace idroid::trap
+
+namespace idroid::net {
+
+// The interface's type and flags, as the list says them (kernel/netif.h).
+uint32_t g_if_type = 1;
+uint32_t g_if_flags = 0x9043;
+
+}  // namespace idroid::net

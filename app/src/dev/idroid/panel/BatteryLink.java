@@ -52,6 +52,8 @@ final class BatteryLink {
     private boolean fresh;  // `last` is not yet sent over the connection there is
     private LocalSocket socket;  // the connection, under `lock`
     private boolean started;
+    private volatile String rootSsid = "";  // the Wi-Fi's name, as the root reads it
+    private volatile int rootRssi;  // and its signal, in dBm
 
     private BatteryLink(Context c) {
         app = c;
@@ -85,6 +87,7 @@ final class BatteryLink {
         Intent now = app.registerReceiver(null, filter);
         if (now != null) publish(now);
         new Thread(this::run, "battery-link").start();
+        new Thread(this::watchWifi, "wifi-name").start();
     }
 
     /** One reading, as kernel/hostlink.h says: the values Android gives, little-endian. */
@@ -143,11 +146,17 @@ final class BatteryLink {
                 WifiInfo info = wm.getConnectionInfo();
                 if (info != null) {
                     rssi = info.getRssi();
-                    link = Math.max(0, Math.min(4, (rssi + 100) / 12));
                     String n = info.getSSID();
                     // Without the location permission Android hides the name.
                     if (n != null && !n.startsWith("<unknown")) ssid = n.replace("\"", "");
                 }
+                // The name is hidden from an app that has no location permission, and the
+                // root can read it: the phone's own tools do.
+                if (ssid.isEmpty() && !rootSsid.isEmpty()) {
+                    ssid = rootSsid;
+                    if (rssi < -90) rssi = rootRssi;
+                }
+                link = Math.max(0, Math.min(4, (rssi + 100) / 12));
             }
         } catch (Throwable e) {
             Log.i(TAG, "no wifi state: " + e);
@@ -204,8 +213,16 @@ final class BatteryLink {
      * read, and the root can. Empty when there is no root or it says no.
      */
     private String withRoot(String property) {
+        return root("getprop " + property);
+    }
+
+    /**
+     * A command with root, and what it says. The root can read what an ordinary app may
+     * not: the name of the Wi-Fi is one of those.
+     */
+    private String root(String command) {
         try {
-            Process p = new ProcessBuilder("su", "-c", "getprop " + property).redirectErrorStream(true).start();
+            Process p = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
             StringBuilder s = new StringBuilder();
             try (BufferedReader in = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 String line;
@@ -218,6 +235,93 @@ final class BatteryLink {
             return s.toString().trim();
         } catch (Throwable e) {
             return "";
+        }
+    }
+
+    /**
+     * The name of the Wi-Fi and its signal, with root: "iw dev wlan0 link" says the network
+     * the chip is on and how strong it is; when that tool is not there, "cmd wifi status"
+     * and "dumpsys wifi" say the same in other forms.
+     *
+     * The name is what iOS is told the phone's network is (the guest's CurrentNetworkInfo
+     * gives it as "SSID_STR"), and Android hides it from an app that has no location
+     * permission.
+     */
+    private String[] rootWifi() {
+        String ssid = "", rssi = "";
+        String out = root("iw dev wlan0 link");
+        for (String line : out.split("\n")) {
+            line = line.trim();
+            // The name is the rest of the line here: a name may have a comma in it.
+            if (line.startsWith("SSID:") && ssid.isEmpty()) ssid = line.substring(5).trim();
+            else if (line.startsWith("signal:") && rssi.isEmpty()) {
+                String v = line.substring(7).trim();
+                int space = v.indexOf(' ');
+                rssi = space > 0 ? v.substring(0, space) : v;
+            }
+        }
+        if (ssid.isEmpty()) {
+            out = root("cmd wifi status");
+            for (String line : out.split("\n")) {
+                int at = line.indexOf("SSID:");
+                if (at < 0) continue;
+                ssid = clean(line.substring(at + 5));
+                break;
+            }
+        }
+        if (ssid.isEmpty()) {
+            out = root("dumpsys wifi");
+            for (String line : out.split("\n")) {
+                int at = line.indexOf("SSID:");
+                if (at < 0) continue;
+                ssid = clean(line.substring(at + 5));
+                if (!ssid.isEmpty()) break;
+            }
+        }
+        return new String[] {ssid, rssi};
+    }
+
+    /** A name as the tools write it: no quotes, no tail after a comma, not the placeholder. */
+    private String clean(String v) {
+        v = v.trim();
+        if (v.startsWith("\"")) {
+            int end = v.indexOf('"', 1);
+            if (end > 0) v = v.substring(1, end);
+        } else {
+            int comma = v.indexOf(',');
+            if (comma >= 0) v = v.substring(0, comma);
+            v = v.trim();
+        }
+        if (v.startsWith("<") || v.equals("null")) return "";
+        return v;
+    }
+
+    /**
+     * The name of the Wi-Fi, read with root, on its own thread: the answer is there when
+     * the battery's record is made, and the asking does not hold the app's own.
+     */
+    private void watchWifi() {
+        while (true) {
+            try {
+                String[] w = rootWifi();
+                rootSsid = w[0];
+                try {
+                    rootRssi = Integer.parseInt(w[1]);
+                } catch (Throwable e) {
+                    rootRssi = 0;
+                }
+                if (!rootSsid.isEmpty()) Log.i(TAG, "the wifi is " + rootSsid + " (" + rootRssi + " dBm)");
+                Thread.sleep(30000);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Throwable e) {
+                Log.i(TAG, "no wifi name: " + e);
+                try {
+                    Thread.sleep(30000);
+                } catch (InterruptedException x) {
+                    return;
+                }
+            }
         }
     }
 
