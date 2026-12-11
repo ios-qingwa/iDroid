@@ -895,13 +895,14 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ✅ 内核编译通过（arm64 静态可执行文件，9.7 MB），含上游的网络栈
   （`kernel/bsd_net.cpp`）、上游新加的电池支持（`kernel/battery.cpp`）和本 fork 的
   解析器（`kernel/resolv.cpp`）
-- ✅ App 的 Java 编译通过，APK 构建成功（`0.4-1` 的那个：17,266,802 字节，
-  versionName `0.4-1`、versionCode 245）
+- ✅ App 的 Java 编译通过，APK 构建成功（`0.4-3` 的那个：20,995,119 字节，
+  versionName `0.4-3`、versionCode 251）
 - ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`，证书 SHA-256
   `cd616f21352b84671897881f9f14b06cf88737c77e717ea5d54576747aab3acc`，能覆盖安装上一版）
 - ✅ APK 内容核对：GPU 硬渲染组件、固件准备工具、依赖许可（`NOTICES.txt`）、guest 的安装器
-  与官方 v0.3 包 **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；
-  `classes.dex`、`AndroidManifest.xml` 和三个本机构建的 `.so` 确实不同
+  与**官方 v0.4** 包 **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；
+  `classes.dex`、`AndroidManifest.xml` 和三个本机构建的 `.so` 确实不同；
+  **包里的文件清单与官方 v0.4 一一对应**（0.4-3 补上了 watch 的 Metal bundle）
 - ✅ 内核二进制里**没有**亮度那套（`AppleARMBacklight`、`IODisplayParameters`、
   `backlight-level` 等字样全无），**有** WiFi 那套（`IO80211Interface`、`SSID_STR`、
   `wifi-if-type`、`wifi-if-flags`）和上游 v0.4 带进来的 `pipe2`／`dup3`／
@@ -936,7 +937,9 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
   要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
-**当前这一版：0.4-3**（SHA-256 见下）。它是
+**当前这一版：0.4-3**（SHA-256
+`bc25f043674864cb314231fc72d1ac64d157ef3e8fea738f2f4801b7a1b3c0a5`，20,995,119 字节，
+versionName `0.4-3`、versionCode 251；这个包对应仓库里的标签 `v0.4-3`）。它是
 **官方 v0.4 的整棵树 + 本 fork 自己的改动**合在一起的一个包（见 2h、2g-2、2g-5 和 2i）。
 **和 0.4-2 的差别**：0.4-2 只是把「取自上游包」的那几层换成官方 v0.4 的包，**源码**里还差着
 上游 v0.4 的 10 个提交（watchOS、手机音量、相机那半之外的 fwprep 小组件与壁纸、
