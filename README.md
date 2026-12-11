@@ -1004,10 +1004,17 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 119 个缺失属性名里一个都没有），
   要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
-**当前这一版：0.4-3**（SHA-256
-`bc25f043674864cb314231fc72d1ac64d157ef3e8fea738f2f4801b7a1b3c0a5`，20,995,119 字节，
-versionName `0.4-3`、versionCode 251；这个包对应仓库里的标签 `v0.4-3`）。它是
-**官方 v0.4 的整棵树 + 本 fork 自己的改动**合在一起的一个包（见 2h、2g-2、2g-5 和 2i）。
+**当前这一版：0.4-4**（SHA-256
+`c921d92c45c6297e2b5bdf3037b1213ab02985be92a15c59853efcfffea91f47`，21,027,887 字节，
+versionName `0.4-4`、versionCode 253；这个包对应仓库里的标签 `v0.4-4`）。它是
+**官方 v0.4 的整棵树 + 本 fork 自己的改动**合在一起的一个包（见 2h、2g-2、2g-5、2g-6 和 2i）。
+**和 0.4-3 的差别**：0.4-4 是 **iOS 里的 Wi-Fi／蓝牙开关**那一版（见 2g-6）——
+补出了 guest 的无线控制器（类名从 guest 自己的框架里读出来）、放回了设备树的 `wlan` 节点、
+把「guest 匹配了什么」变成常开的日志；设置页多两行，能真的开关**手机自己的**无线；
+分享的日志里多了 guest 无线框架的字符串、kext 清单和 guest 自己的日志。
+**它还不是「开关已经能打开」**——那要 Apple 的无线栈在 guest 里起来，
+而这一步差的是 Apple **私有**的选择子，已经被内核记在日志里（`IOKit call:` 那几行），
+照着实现就是下一版。
 **和 0.4-2 的差别**：0.4-2 只是把「取自上游包」的那几层换成官方 v0.4 的包，**源码**里还差着
 上游 v0.4 的 10 个提交（watchOS、手机音量、相机那半之外的 fwprep 小组件与壁纸、
 fwprep 的 LZVN 与 IPv4 回退、Adreno 740 的 Turnip、Mali 的硬渲染、#142 的空间检查、
@@ -1029,6 +1036,11 @@ fwprep 的 LZVN 与 IPv4 回退、Adreno 740 的 Turnip、Mali 的硬渲染、#1
   a Wi-Fi one)`，以及 guest 有没有在读它：`the network interface's properties are read`；
   guest 新问了哪些名字：`ikernel: IOKit wants: <名字> of en0 (IO80211Interface)`——
   **那一行决定下一步补什么键**（2g-5 里说了怎么读）；
+- **无线这一版的四行**（2g-6）：
+  `the wifi controller is added (<类名>)`、`the device tree's wlan node is added`、
+  `IOKit user client: <名字> (<类名>) type N`（**guest 真的打开了控制器**）、
+  `IOKit call: <类名> (<名字>) selector N`（Apple 私有的选择子，下一版照着实现）；
+  分享的日志里的 `guest-wireless.txt` 是所有候选的类名，不需要等设备回传就能看；
 - 启动失败时屏幕上有没有说原因：官方 v0.4 新带的（`fb53969`），原因取自
   `files/ikernel.log` 的末尾。
 
