@@ -6,14 +6,17 @@
 |---|---|---|
 | **无法联网** | ✅ 上游已修，本 fork 补齐 | 上游已把 guest 的 socket 桥到 Android 的（`kernel/bsd_net.cpp`）；但配套的 DNS 守护进程要 iOS SDK 才能编，**不用 Mac 的构建里 DNS 靠本 fork 的 `kernel/resolv.cpp`** |
 | **底部小白条无法回 iOS 桌面** | ✅ 本 fork 修复 | Android 手势导航抢走底边上滑，系统手势优先于 App |
+| **没有声音** | ✅ 上游 v0.5 已修 | 压缩声音（AAC 等）在另一个进程里解码，iOS 连不上它（#491）；上游用 Mach 的 eventlink 与任务身份令牌解决，本 fork 自编内核即得 |
+| **iOS 不跟着手机转屏** | ✅ 上游 v0.5 已修 | 加速度／陀螺仪／磁力仪与设备运动来自安卓的传感器（#205），要官方 v0.5 的 fwprep 在设备树里建出 HID 服务 |
 | **非常卡** | ⚠️ 待实测 | 取决于 GPU 硬渲染是否启动（CPU 软渲染必然卡） |
 
 上游项目：<https://github.com/tiann/iDroid> ｜ 官网：<https://idroid.run>
 上游的 README 见 [README.upstream.md](README.upstream.md)。
 本仓库遵循上游的 GPL-3.0 许可。
 
-**本仓库是上游的 fork**：上游的完整 git 历史都在，基线是上游的 `main`
-（`bbae61e`，v0.3 之后的一个 commit）。本 fork 在它之上加了十一个 commit。
+**本仓库是上游的 fork**：上游的完整 git 历史都在，基线是上游的 **v0.5**
+（`45d4d35`，2026-12-11 发布；v0.4 之后 58 个提交）。本 fork 在它之上加了自己的内容：
+无线（2g-7）与小米 15 Pro 的适配（2h-2）。
 
 ---
 
@@ -23,7 +26,7 @@
 git clone <this repo>
 cd idroid-15pro
 
-# 1. 上游 v0.4 的官方 APK（提供 GPU 硬渲染组件、扬声器驱动、iOS 侧的守护进程、
+# 1. 上游 v0.5 的官方 APK（提供 GPU 硬渲染组件、扬声器驱动、iOS 侧的守护进程、
 #    相机 provider、Vulkan 驱动和固件准备工具）
 sh scripts-15pro/fetch-upstream.sh
 
@@ -37,7 +40,7 @@ sh scripts-15pro/install.sh
 sh scripts-15pro/diagnose.sh
 ```
 
-`fetch-upstream.sh` 从上游的 release 下载 **v0.4** 的包并核对它的 SHA-256。GitHub 直连
+`fetch-upstream.sh` 从上游的 release 下载 **v0.5** 的包并核对它的 SHA-256。GitHub 直连
 不通时给它一个镜像：
 
 ```sh
@@ -779,6 +782,42 @@ GPU host 和本 fork 的内核（= 上游 v0.4 的内核 + 本 fork 自己的 Wi
 里的 `--driver` 和 `use_driver` 回来了，`Gpu.java` 也有了 `TURNIP` 与那套「先试 Turnip、
 不行再试手机自己的驱动」的逻辑，包里还带着 `libvulkan_freedreno.so` 和它的 shim。
 这台机器的 Adreno 830 用手机自己的驱动就够，App 会先试手机自己的。
+
+### 2h-2. 与官方 v0.5 的对齐（0.5-1）
+
+上游在 2026-12-11 22:28 发布了 **v0.5**（`45d4d35`，v0.4 之后 58 个提交）。**本 fork 现在的树
+= 官方 v0.5 的整棵树 + 本 fork 自己新增的内容**，其余一律跟官方一致——基线从 v0.4 换到了 v0.5。
+
+**为什么换**：v0.5 里有几样东西对本 fork 很有用，而它们要么就在官方包里（我们本来就在用），
+要么我们自己就能编：
+
+| v0.5 的新东西 | 在哪一半 | 本 fork 拿到没有 |
+| --- | --- | --- |
+| **音乐／视频／铃声有声音了**（#491：AAC 等压缩声音在另一个进程里解码，iOS 连不上它） | 内核（`kernel/bsd.cpp`、`ipc.cpp`、`mig.cpp` 的 Mach eventlink 与任务身份令牌） | ✅ 自编内核就有 |
+| **运动传感器与屏幕旋转**（#205） | 内核 + App + **fwprep 的设备树**（加速度／陀螺仪／磁力仪的 HID 服务） | ✅ 换成官方 v0.5 的 fwprep 就有 |
+| **触感反馈**（#448、#497，含 RichTap 与 OPPO 线性马达） | 内核 + App + **guest 的音频驱动** | ✅ 换成官方 v0.5 的 guest 就有 |
+| **响铃／静音开关跟随手机**（#492） | 内核 + App + **fwprep** | ✅ |
+| **辅助触控的 Home**（#104、#158） | 内核 | ✅ 自编内核就有 |
+| **Safari 黑屏／白屏、图标与 SVG 描边画错、Adreno 740 冻结**（#113、#294、#238、#367） | **GPU 二进制**（`gpu/patches/` 重写成 series） | ✅ 换成官方 v0.5 的 GPU 库就有 |
+| 磁盘大小＝手机存储（#384）、IOKit 浮点数按值读（#341）、AF_UNIX 本地套接字（#357）、刷新率（#71）、DNS 的 0.0.0.0（#485） | 内核 | ✅ 自编内核就有 |
+
+**取件源换了**：`scripts-15pro/build-apk.sh` 现在从**官方 v0.5 的包**里取那些不用 Mac、不用 Go
+就编不出来的东西（GPU 三件套、`libfwprep.so`、guest 的音频驱动与守护进程、Vulkan 驱动）。
+那个包的 SHA-256 是 `6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd0860c8`。
+
+**这一版与官方 v0.5 的差异只有三处**：
+
+1. **本 fork 的无线**（2g-7）：按名字发布 `wlan`／`bluetooth` 两个控制器并回应 Apple 的私有请求
+   ——**上游至今没有这一层**（它的 `kernel/` 与 `app/` 里搜 `wlan|wireless|80211|bluetooth`
+   零命中，`KNOWN-ISSUES.md` 仍把「iOS shows Wi-Fi off」列为未解决）；
+2. **本 fork 的 15 Pro 适配**：面板的三种适配方式（`PanelFit` 的 FIT／STRETCH／FILL）、
+   底部上滑回 iOS 桌面（底边排除带）、解析器（`kernel/resolv.cpp`）、亮度回到上游的做法；
+3. **右边缘的手势**：v0.5 把右边缘的返回手势给了安卓（回 iOS 桌面，#281），所以本 fork 的手势
+   排除矩形**只留左边缘中段与底部那条带**——右边缘不再排除，否则回不了桌面。
+
+合并上游 v0.5 一共 13 处冲突，落在 7 个文件里（`README.md`、`Kernel.java`、`MainActivity.java`、
+`PanelView.java`、`kernel/bsd_net.cpp`、`kernel/hostlink.cpp`、`kernel/iokit.cpp`），全是
+「两边都要」的小块；`kernel/iokit.cpp` 3604 行里只有 1 处，正好围着本 fork 的 `add_wireless()`。
 
 ### 2i. 相机：官方 v0.4 有，本 fork 的 0.4-1 没有，0.4-2 起有了
 
