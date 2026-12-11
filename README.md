@@ -766,11 +766,11 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ✅ 内核编译通过（arm64 静态可执行文件，9.7 MB），含上游的网络栈
   （`kernel/bsd_net.cpp`）、上游新加的电池支持（`kernel/battery.cpp`）和本 fork 的
   解析器（`kernel/resolv.cpp`）
-- ✅ App 的 Java 编译通过，APK 构建成功（17,123,442 字节）
+- ✅ App 的 Java 编译通过，APK 构建成功（17,311,858 字节）
 - ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`）
-- ✅ APK 内容核对：GPU 硬渲染组件、扬声器驱动、两个 iOS 侧守护进程、固件准备工具、
-  依赖许可共 13 项与官方 v0.3 包**逐字节一致**；`classes.dex`、`AndroidManifest.xml`
-  和三个本机构建的 `.so` 确实不同
+- ✅ APK 内容核对：GPU 硬渲染组件、固件准备工具、依赖许可（`NOTICES.txt`）与官方 v0.3 包
+  **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；`classes.dex`、
+  `AndroidManifest.xml` 和三个本机构建的 `.so` 确实不同
 - ✅ 内核二进制里确实带着本 fork 的解析器（`net.dns1`…`net.dns4`、`resolv.conf`
   字符串在内；官方 v0.3 的内核里没有）和上游的电池支持（`battery-socket`）
 - ✅ 包名、端口、socket 名与上游一致（`dev.idroid.panel` / 面板 27042 / 音频 27043 /
@@ -795,17 +795,24 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
   拦不住**——那是系统的手势，`policy_control` 那条隐藏开关这台手机不认，所以这条到此为止
 - ⏳ **亮度待实测**：0.3-38 把 `AppleARMBacklight` 服务补齐了（`IODisplayParameters`、
   面板自己的数、guest 写的值也接住了），滑块到底动不动等真机
-- ⏳ **WiFi / 蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
-  要显示它们得模拟无线硬件，不是补键名的事
+- ⏳ **WiFi：这一版补上了接口本身**（`IO80211Interface` 节点 + NECP 里 WiFi 的类型和
+  「up」的标志 + 手机真实的名字），见 2g-5。**状态栏的图标能不能亮还要看日志**
+- ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
+  要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
-**当前这一版：0.3-59-g2902f91**（2026-12-11 打的，SHA-256
-`523cc0c98a0b9f98c82e80f5581e3bb050b2380c76ffe89d23e8a3661af4b26a`）。它是
-**0.3-38 的背光修复 + 去掉沉浸式模式 + 上游 17 个提交**合在一起的一个包（见 2h）。
+**当前这一版：0.3-61-gbfcc5e6**（2026-12-11 打的，SHA-256
+`7333062f18be383c7953c3d642f4a80ad818bc62adb7c9c582116e262a4fe57d`）。它是
+**0.3-59（背光修复 + 去掉沉浸式模式 + 上游 17 个提交）+ 这一版的 WiFi** 合在一起的一个包
+（见 2h 和 2g-5）。
 **还没有在真机上跑过**——这台机器的 USB 掉线了，`adb` 连不上，装不了也测不了。
-装上以后要看两样东西：
+装上以后要看四样东西：
 
 - iOS 能不能起来（0.3-37 那种 backboardd 连崩三次的情况不能再有）；
-- 亮度滑块动不动：`ikernel.log` 里找 `the brightness is X% (backlight-level)`。
+- 亮度滑块动不动：`ikernel.log` 里找 `the brightness is X% (backlight-level)`；
+- WiFi 的接口建起来没有：`ikernel: IOKit registry: the network interface is added (en0,
+  a Wi-Fi one)`，以及 guest 有没有在读它：`the network interface's properties are read`；
+- guest 新问了哪些名字：`ikernel: IOKit wants: <名字> of en0 (IO80211Interface)`——
+  **那一行决定下一步补什么键**（2g-5 里说了怎么读）。
 
 ---
 
