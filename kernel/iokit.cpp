@@ -398,15 +398,6 @@ class XmlParser {
   size_t p_ = 0;
 };
 
-// The names the guest asks for and this registry does not have. What the phone's
-// own state (a brightness, a Wi-Fi's name, a signal's bars) is read under is only
-// known by asking: every name that is asked for and not found is written down, once,
-// so that what to publish is measured instead of guessed.
-void note_wanted(const std::string& name) {
-  if (said_before(std::hash<std::string>()(name) * 131 + 0x9e3779b9u)) return;
-  logf("ikernel: IOKit wants: %s", name.c_str());
-}
-
 // ---- registry ---------------------------------------------------------------------------------
 
 struct Node {
@@ -423,6 +414,23 @@ std::vector<Node> g_nodes;
 int g_dt_root = -1;
 int g_battery = -1;  // the power source (kernel/battery.h)
 bool g_loaded = false;
+
+// A node's name and its class: which service asked is as much of the answer as
+// what it asked for.
+std::string who_of(int node) {
+  if (node < 0 || node >= static_cast<int>(g_nodes.size())) return "?";
+  return g_nodes[node].name + " (" + g_nodes[node].cls + ")";
+}
+
+// The names the guest asks for and this registry does not have. What the phone's
+// own state (a brightness, a Wi-Fi's name, a signal's bars) is read under is only
+// known by asking: every name that is asked for and not found is written down, once
+// per node, so that what to publish is measured instead of guessed.
+void note_wanted(const std::string& name, const std::string& who) {
+  uint64_t key = std::hash<std::string>()(name) * 131 + std::hash<std::string>()(who) * 7 + 0x9e3779b9u;
+  if (said_before(key)) return;
+  logf("ikernel: IOKit wants: %s of %s", name.c_str(), who.c_str());
+}
 
 int add_node(const Value& v, int parent) {
   int idx = static_cast<int>(g_nodes.size());
@@ -728,6 +736,7 @@ void read_battery(Value& props) {
 const Value& node_properties(int node, Value& snapshot) {
   const Value& props = g_nodes[node].props;
   if (node != g_battery) return props;
+  if (!said_before(0xba77e4u)) logf("ikernel: the battery's properties are read (%s)", who_of(node).c_str());
   snapshot = props;
   read_battery(snapshot);
   return snapshot;
@@ -1698,6 +1707,9 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         return true;
       }
       if (node >= 0 && node == g_battery && type == "IOGeneralInterest") {
+        uint64_t key = std::hash<std::string>()(type) * 31 + static_cast<uint64_t>(node + 1) + 0x51ed2705u;
+        if (!said_before(key))
+          logf("ikernel: IOKit interest: %s on %s", type.c_str(), who_of(node).c_str());
         uint64_t notifier = battery::add_interest(rq.ports[0], refs, static_cast<uint64_t>(node));
         if (!notifier) {
           out.ret = kIOReturnBadArgument;
@@ -1793,7 +1805,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       const Value* v = node_properties(node, snapshot).get(nm.c_str());
       std::string bytes;
       if (!v || !prop_bytes(*v, &bytes)) {
-        if (!v && !nm.empty()) note_wanted(nm);
+        if (!v && !nm.empty()) note_wanted(nm, who_of(node));
         out.ret = v ? kIOReturnBadArgument : kIOReturnNotFound;
         return true;
       }
@@ -1824,7 +1836,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           (log_on(Log::kTrap) || !said_before(std::hash<std::string>()(nm) * 31 + static_cast<uint64_t>(node))))
         logf("IOKit property %s of %s: %s", nm.c_str(), g_nodes[node].name.c_str(), v ? "found" : "not found");
       if (!v) {
-        if (!nm.empty()) note_wanted(nm);
+        if (!nm.empty()) note_wanted(nm, who_of(node));
         out.ret = kIOReturnNotFound;
         return true;
       }
@@ -2033,6 +2045,15 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       const bool frame_call = !log_on(Log::kTrap) &&
                               ((cls == "IOMobileFramebufferShim" && selector >= 4 && selector <= 6) ||
                                (cls == "IOSurfaceRoot" && selector == 58));
+      // The display's own calls, and the battery's: what the guest asks of them is the only
+      // way to know what they are after (the display's brightness is one of them).
+      if (!log_on(Log::kTrap) && !gpu_call && !frame_call &&
+          (cls == "IOMobileFramebufferShim" || cls == "AppleSmartBattery")) {
+        uint64_t key = std::hash<std::string>()(cls) * 31 + selector + 0x51ed2705u;
+        if (!said_before(key))
+          logf("ikernel: IOKit call: %s selector %u (in %zu bytes, out %u, %zu scalars)", cls.c_str(),
+               selector, inband.size(), inband_out, scalars.size());
+      }
       if (log_on(Log::kMissing) && !gpu_call && !frame_call) {
         char hex[400] = {};
         uint32_t n = rq.size > 24 + 120 ? 120 : rq.size - 24;
