@@ -626,6 +626,43 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 （4 字节的 IOCTL）。内核现在把它们**记下来**（上面 `IOKit call:` 那几行），
 照着实现，开关就真的动。这一步要设备上的日志，所以这一版先把它量出来。
 
+### 2g-7. iOS 里的 Wi-Fi／蓝牙开关（0.4-5）：guest 是按**名字**找控制器的
+
+**0.4-4 的方向错了，这一版改过来。** 0.4-4 那份真机日志（`logs-1905`）把话说清楚了：
+
+- guest 的框架是**按名字**在注册表里找无线控制器的，不是按类名：
+  `IONameMatch: wlan`（18 次）、`IONameMatch: centauri`（18 次）、
+  `IONameMatch: bluetooth`（24 次，它找到了设备树里那个 `bluetooth` 节点）、
+  `IONameMatch: marconi-bt`（24 次）。
+  ⇒ **0.4-4 按类名发布控制器，guest 一次也没找到过**——这就是「打开开关没有列表、
+  退出再进去又变成关闭」的原因：它连控制器都没找到，页面能翻开关，但背后没有东西。
+- App 那边的扫描其实**什么都没读到**：路径被拼了两遍
+  （`.../files/root/data/user/0/.../files/root/System/...`），读的是不存在的地方。
+  ⇒ 内核记的是 `no radio controller was found for the guest`。
+
+这一版做的：
+
+| 改哪 | 改什么 |
+| --- | --- |
+| `kernel/iokit.cpp`（`add_wireless()`，重写） | **按 guest 用的名字发布两个无线控制器**：Wi-Fi 叫 `wlan`（别名 `centauri`），蓝牙叫 `bluetooth`（别名 `marconi-bt`，就是设备树里那个节点，现在它是个控制器了）。类名还是从 guest 自己的框架里读，读不到就用默认值 |
+| `kernel/iokit.cpp`（`name_matches()`） | 别名也算名字：guest 用 `centauri`／`marconi-bt` 找，也能找到同一个控制器 |
+| `kernel/iokit.cpp`（`wireless_method()`，新） | **实现 guest 的 Apple 私有请求**：请求号是 Apple SDK 里那套（`POWER=19`、`SCAN_REQ=10`、`SCAN_RESULT=11`、`STATE=13`、`RSSI=16`、`CARD_CAPABILITIES=12`…，itlwm 那份 `apple80211_ioctl.h` 里就是这些数与结构）。答的是手机的实情：开关、状态、信号、噪声、网卡能做什么，以及**手机附近的网络**（`SCAN_RESULT`，按 Apple 自己的结构填） |
+| `kernel/iokit.cpp`（`read_wireless()`） | 开关的状态**记住 guest 设的那个**（原来只报手机的状态，所以 guest 每次进页面又变回关） |
+| `app/.../Wireless.java` | 修掉路径拼两遍的 bug；框架的二进制改成找「没有扩展名」的那个（Mach-O 本身）；**用 root 扫手机附近的网络**（`iw dev wlan0 scan`），每分钟写一次 `networks.txt`，内核读它当 Wi-Fi 列表 |
+| `app/.../Kernel.java` | 启动内核时开这个扫描线程 |
+
+**这一版还没在真机上跑过**（上一版跑过，用的是它的日志）。
+
+在真机上要看什么：
+
+- `ikernel: IOKit registry: the wifi radio is added (<类名>)` —— 控制器建起来了；
+- `ikernel: IOKit radio: the wifi radio is asked POWER (19) in the request's type, the
+  selector …, in N bytes …` —— **guest 开始跟控制器说话了**，这一行最要紧：它说明
+  guest 找到了控制器。后面几行是它问了什么（请求号、选择子、字节），
+  照着就能把剩下的请求一个个实现；
+- `ikernel: IOKit radio: the network 0 of 7 is given` —— 手机的附近网络给出去了（Wi-Fi 列表）；
+- `ikernel: IOKit user client: wlan (…) type N` —— guest 打开了控制器。
+
 ### 2h. 与官方 v0.4 的对齐（0.4-3）
 
 上游 `tiann/iDroid` 的 **v0.4** 是 `b3ab055`（`v0.3` 之后的 38 个提交）。**本 fork 现在的树
@@ -1000,25 +1037,26 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
   屏幕的光现在是 Android 的亮度，iOS 的滑块不再动它
 - ⏳ **WiFi：这一版补上了接口本身**（`IO80211Interface` 节点 + NECP 里 WiFi 的类型和
   「up」的标志 + 手机真实的名字），见 2g-5。**状态栏的图标能不能亮还要看日志**
-- 🔍 **iOS 里的 Wi-Fi／蓝牙开关：根因查实了**（0.4-4，见 2g-6）——**这个 guest 不装载
-  kext，Apple 的无线驱动不存在**，所以 guest 的无线栈根本没起来，设置里的开关也就没有
-  东西可谈；这一版补上了无线控制器（类名从 guest 自己的框架里读出来）、放回了设备树的
-  `wlan` 节点、把「guest 匹配了什么」变成常开的日志，**还差一步**：Apple 私有的选择子
-  要照着实现，那要设备上的日志
+- 🔍 **iOS 里的 Wi-Fi／蓝牙开关：根因查实了，方向也改过来了**（0.4-5，见 2g-6、2g-7）——
+  **这个 guest 不装载 kext，Apple 的无线驱动不存在**；0.4-4 的真机日志又查实了
+  **guest 是按名字找控制器的**（`wlan`／`centauri`／`bluetooth`／`marconi-bt`），
+  按类名发布它一次也找不到，所以那版的开关翻得动、背后却没有东西；0.4-5 按名字发布，
+  并实现了 guest 的 Apple 私有请求（开关、状态、信号、网卡的能力、手机附近的网络当列表）。
+  **这一版还没在真机上跑过**，装上去回一份日志，就知道 guest 接下来问什么了
 - ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 119 个缺失属性名里一个都没有），
   要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
-**当前这一版：0.4-4**（SHA-256
-`e3beded2ddff4c9732ca92a2b2afad1f5006d3967c880e13e0ee33b3285883b8`，21,027,887 字节，
-versionName `0.4-4`、versionCode 255；这个包对应仓库里的标签 `v0.4-4`）。它是
-**官方 v0.4 的整棵树 + 本 fork 自己的改动**合在一起的一个包（见 2h、2g-2、2g-5、2g-6 和 2i）。
-**和 0.4-3 的差别**：0.4-4 是 **iOS 里的 Wi-Fi／蓝牙开关**那一版（见 2g-6）——
-补出了 guest 的无线控制器（类名从 guest 自己的框架里读出来）、放回了设备树的 `wlan` 节点、
-把「guest 匹配了什么」变成常开的日志；设置页多两行，能真的开关**手机自己的**无线；
-分享的日志里多了 guest 无线框架的字符串、kext 清单和 guest 自己的日志。
-**它还不是「开关已经能打开」**——那要 Apple 的无线栈在 guest 里起来，
-而这一步差的是 Apple **私有**的选择子，已经被内核记在日志里（`IOKit call:` 那几行），
-照着实现就是下一版。
+**当前这一版：0.4-5**（SHA-256
+`d07eb25ec90ba3e12c5a8a1db2fa2c3e5cbfd6dd45ceca184f597f94a16e05e6`，21,072,943 字节，
+versionName `0.4-5`、versionCode 257；这个包对应仓库里的标签 `v0.4-5`）。它是
+**官方 v0.4 的整棵树 + 本 fork 自己的改动**合在一起的一个包（见 2h、2g-2、2g-5、2g-6、2g-7 和 2i）。
+**和 0.4-4 的差别**：0.4-5 把无线**做对了方向**（见 2g-7）——0.4-4 的真机日志查实了
+**guest 是按名字找控制器的**（`wlan`／`centauri`／`bluetooth`／`marconi-bt`），
+而 0.4-4 按类名发布，guest 一次也没找到过；这一版按名字发布，并且**实现了 guest 的
+Apple 私有请求**（开关、状态、信号、噪声、网卡的能力，还有手机附近的网络当 Wi-Fi 列表）。
+同时修掉了 App 扫 guest 框架时路径拼两遍的 bug（所以 0.4-4 那个扫描其实什么都没读到）。
+**这一版还没在真机上跑过**：它是照着 0.4-4 的日志改的，装上去跑一次，
+就知道 guest 接下来问的是什么（内核把每一个请求连字节一起记在日志里）。
 **和 0.4-2 的差别**：0.4-2 只是把「取自上游包」的那几层换成官方 v0.4 的包，**源码**里还差着
 上游 v0.4 的 10 个提交（watchOS、手机音量、相机那半之外的 fwprep 小组件与壁纸、
 fwprep 的 LZVN 与 IPv4 回退、Adreno 740 的 Turnip、Mali 的硬渲染、#142 的空间检查、
