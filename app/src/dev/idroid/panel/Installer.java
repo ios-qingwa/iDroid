@@ -63,21 +63,24 @@ final class Installer {
     static void handle(Context c, Intent intent) {
         if (intent == null || !ACTION.equals(intent.getAction()) || intent.getClipData() == null) return;
         Context app = c.getApplicationContext();
+        // The iPhone's inbox, whatever device the app is by the time a file is unpacked: the
+        // installer daemon is the iPhone's (InstallActivity takes no file as another device).
+        File home = Device.PHONE.home(app);
         ClipData clip = intent.getClipData();
         for (int i = 0; i < clip.getItemCount(); i++) {
             Uri u = clip.getItemAt(i).getUri();
-            if (u != null) worker.execute(() -> install(app, u, c));
+            if (u != null) worker.execute(() -> install(app, home, u, c));
         }
     }
 
     /** Installs one IPA file: the settings' file picker hands one over. */
     static void installFile(Context c, Uri u) {
         if (u == null) return;
-        worker.execute(() -> install(c.getApplicationContext(), u, c));
+        worker.execute(() -> install(c.getApplicationContext(), Kernel.home(c), u, c));
     }
 
-    private static void install(Context c, Uri uri, Context ui) {
-        File inbox = new File(Kernel.home(c), "root/private/var/mobile/Media/iDroidInbox");
+    private static void install(Context c, File home, Uri uri, Context ui) {
+        File inbox = new File(home, "root/private/var/mobile/Media/iDroidInbox");
         String name = displayName(c, uri);
         if (name == null) name = String.valueOf(uri.getLastPathSegment());
         String entry = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());

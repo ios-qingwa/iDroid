@@ -23,7 +23,8 @@
 git clone <this repo>
 cd idroid-15pro
 
-# 1. 上游 v0.3 的官方 APK（提供 GPU 硬渲染组件、扬声器驱动、iOS 侧的守护进程）
+# 1. 上游 v0.4 的官方 APK（提供 GPU 硬渲染组件、扬声器驱动、iOS 侧的守护进程、
+#    相机 provider、Vulkan 驱动和固件准备工具）
 sh scripts-15pro/fetch-upstream.sh
 
 # 2. 构建（不需要 Mac）
@@ -36,7 +37,7 @@ sh scripts-15pro/install.sh
 sh scripts-15pro/diagnose.sh
 ```
 
-`fetch-upstream.sh` 从上游的 release 下载 v0.3 的包并核对它的 SHA-256。GitHub 直连
+`fetch-upstream.sh` 从上游的 release 下载 **v0.4** 的包并核对它的 SHA-256。GitHub 直连
 不通时给它一个镜像：
 
 ```sh
@@ -565,10 +566,39 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 **运营商信号上游也是故意不做的**（`registry.go:437-440` 删掉 `baseband` 节点）：
 没有基带时 telephony 栈会按「只有 WiFi 的设备」回答，多填反而让 guest 以为有蜂窝网。
 
-### 2h. 上游更新到了哪里（本 fork 已经带过来的）
+### 2h. 与官方 v0.4 的对齐（0.4-3）
 
-上游 `tiann/iDroid` 的 `main` 现在到了 `6a5c6c1`。本 fork 从 `32bd119` 往上带。最近这一批
-（上游在 `b70ce2a` 之后的 **20 个提交**）带过来 **17 个**，没带 3 个。
+上游 `tiann/iDroid` 的 **v0.4** 是 `b3ab055`（`v0.3` 之后的 38 个提交）。**本 fork 现在的树
+= 官方 v0.4 的整棵树 + 本 fork 自己新增的内容**，其余一律跟官方一致。
+
+**这一版做的是真正的合并**，不是 cherry-pick 的堆积：合并的基点取本 fork 真正的分叉点
+（上游的第一个提交 `4c69392`；本 fork 在 `19f78a8` 那里合并了上游的 `bbae61e`）。
+
+> 之前的两版对齐有两个坑，都在这一版里修掉了：
+> 1. 基点用错了（用的是上游更晚的 `6a5c6c1`）。上游 v0.4 的改动在这个基点看来「本来就有」，
+>    于是整片被丢掉，`git diff` 上却看不出来。
+> 2. `git archive` 在这台机器上把 blob 转成了 CRLF（系统的 `core.autocrlf=true`，而上游的树
+>    里没有 `.gitattributes`），于是每一行都成了「改动」，上百处假冲突。
+
+**之前漏掉、这一版带齐了的 10 个上游 v0.4 提交：**
+
+| 上游提交 | 带来什么 | 本 fork 的处理 |
+| --- | --- | --- |
+| `32bd119` (#32) | fwprep 的 LZVN 分段 | 直接带过来（`tools/fwprep/aea/decrypt.go`） |
+| `fb8b888` (#143) | fwprep 取 fcs-key 失败时回退 IPv4 并重试 | 直接带过来（`tools/fwprep/aea/aea.go`） |
+| `46b578e` (#142) | 空间检查扣掉已下载的固件 | 直接带过来（`Setup.java` 的 `storageNeeded` 一套，正好覆盖本 fork 的本地 IPSW 空间算法） |
+| `a5770db` (#228) | fwprep 把小组件和壁纸带回来 | 直接带过来（`tools/fwprep/launchd.go`、`launchd_test.go`） |
+| `d56e3d1` (#125) | Adreno 740 走 Mesa 的 Turnip | 直接带过来（`Gpu.java` 的 `TURNIP` 与 `--driver`、`gpu/host/gpu-host.cpp` 的 `use_driver`、`docs/gpu/adreno-740-turnip.md`） |
+| `905be2f` (#163) | Mali-G715／Mali-G2 Ultra NX 的硬渲染 | 直接带过来（`gpu/README.md`、`gpu/patches/*`、`gpu/host/gpu-host.cpp`） |
+| `6aa60bc` (#291) | 手机音量跟着 iOS 走 | 直接带过来（App 的 `VolumeLink.java`、内核的 `kVolumeDevice`、guest 音频驱动的头文件） |
+| `73a2caa` (#250) | watchOS：在 App 里当第二个设备启动 Apple Watch 的固件 | 直接带过来（`Device.java`、`WatchCase.java`、`kernel/identity.*`、`kernel/loader.*`、fwprep 的 identity 与设备表） |
+| `9861659` (#321) | guest 音频驱动加上音量设置要用的头文件 | 直接带过来（`guest/audio/idroid_audio.c`） |
+| `bf5d205` | 站点的设备要求、`llms.txt`、`robots.txt`、`sitemap.xml` | 直接带过来 |
+
+**上游 v0.4 之后**的那 5 个提交里，本 fork 之前自己带来的三个**保留**：`35aa1b3`（EL0 计数器，
+拿它给帧打时间的游戏用）、`fb53969`（启动结束说清楚为什么）、`55c51e9`（Info.plist 的两种格式）。
+`57ef88b` 是 CI，`7e59fc3`（传感器与屏幕旋转）**不带**：它是 v0.4 之后的提交，官方 v0.4 里没有，
+按「与 0.4 官方保持一致」不纳入。
 
 第一批（更早带过来的）：
 
@@ -591,7 +621,7 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 | `6a92751` (#154) | BGR10_XR 在一次多附件 pass 里不带 dual-source 的混合 | 直接带过来 |
 | `6cbc991` (#101) | 没有 Xcode 的 Metal 工具链时，从仓库里提交的 metallibs 构建 | 直接带过来 |
 | `dfff333` (#262) | ABI 测试（同一套程序在 XNU 和 ikernel 下各跑一遍）+ 一批向 XNU 对齐的内核修复（mincore／portsets／deadname／semaphore／volattr／getattrlist） | 直接带过来。ABI 的「期望值」是上游在 Mac 上录的，本机重录不了，只跑得了 guest 那一半 |
-| `905be2f` (#163) | Mali-G715／Mali-G2 Ultra NX 的硬渲染 | **没带**，原因见下 |
+| `905be2f` (#163) | Mali-G715／Mali-G2 Ultra NX 的硬渲染 | 直接带过来（0.4-3 起整块取官方 v0.4 的 `gpu/patches/*`） |
 | `45c3eed` (#271) | 「反馈问题」打开 GitHub 的 issue 选择器（问题报告／提问／建议），不再用带正文的 `issues/new` | 直接带过来。上游顺手删掉了 `Uri` 的 import，本 fork 的 IPA 选择器还在用它，补了回来 |
 | `dc8dda9` (#273) | KNOWN-ISSUES：v0.3 已知的问题里哪些 main 已经修好了 | 直接带过来 |
 | `b931d3a` (#278) | CI 少跑一些 | 直接带过来（我们不用上游的 CI） |
@@ -608,47 +638,75 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 | --- | --- | --- |
 | `c49ed00` (#301) | Darwin 27 的 `pipe2`(148) 和 `dup3`(149) 两个系统调用 | 直接带过来 |
 | `96f106b` (#313) | 内置显示屏认作主显示屏（`IOMobileFramebufferIsMainDisplay`） | 直接带过来 |
-| `77408da` (#229) | 被拒绝的 IOSurface 和 GPU 管线不用 `--log` 也要记下来 | 直接带过来（GPU host 的源码跟上了；包里的 `libgpuhost.so` 仍是官方 v0.3 的） |
-| `9861659` (#321) | guest 音频驱动加上音量设置要用的头文件 | **没带**：那个源文件本 fork 没有（guest 的驱动用官方 v0.3 的二进制），带进来无处可去 |
+| `77408da` (#229) | 被拒绝的 IOSurface 和 GPU 管线不用 `--log` 也要记下来 | 直接带过来（0.4-2 起包里的 `libgpuhost.so` 是官方 v0.4 的，GPU host 那半也生效了） |
+| `9861659` (#321) | guest 音频驱动加上音量设置要用的头文件 | 直接带过来（`guest/audio/idroid_audio.c`） |
 | `57ef88b` (#329) | CI：包里留着的 GPU 库保持新鲜，main 的运行留缓存 | 直接带过来 |
 | `b3ab055` (#146) | 半透明圆角卡片的取帧测试 | 直接带过来（测试要 Mac 才跑得了） |
 | `35aa1b3` (#332) | 在 EL0 上模拟计数器读（拿它给帧打时间的游戏用） | 直接带过来 |
-| `fb53969` (#325) | 一次启动结束的时候**说清楚为什么**：从 `ikernel.log` 的末尾拿原因（guest 进程和它的信号、launchd 的退出状态），显示在屏幕上 | 带过来，但**去掉了 watch 和相机的部分**（那两个提交本 fork 没带，见下），只留「启动失败原因」这一条链：内核侧 `Kernel.why()` / `Kernel.ended()` / `Kernel.generation()` 干净地合进来了，App 侧的失败画面（`showFailure` / `clearFailure` / `drawFailure`）也是 |
-| `55c51e9` (#336) | 安装器：Info.plist 的两种格式都认，说得出为什么读不了 | 带过来（源码；包里的 `idroid-installd` 仍是官方 v0.3 的） |
-| `7e59fc3` (#205) | 传感器：加速度、陀螺仪、磁力仪，设备运动与**屏幕旋转**来自 Android 的传感器 | **没带**：要 Go 重编 fwprep——注册表里要有那些 HID 传感器服务，还要重新启用 `locationd`。本 fork 不重编 fwprep（见下），这条链的根上那截接不上 |
-| `6aa60bc` (#291) | 手机音量跟着 iOS 走 | **没带**：读和设音量的地方在 guest 的音频驱动里，那个驱动要用 iOS SDK 编（要 Mac），本 fork 用的是官方 v0.3 的二进制 |
-| `73a2caa` (#250) | watchOS：在 App 里当第二个设备启动 Apple Watch 的固件（实验） | **没带**：同样要 Go 重编 fwprep（设备表、identity 文件、`fwprep install -device`），而且它是把 App 的结构整个改掉的实验 |
+| `fb53969` (#325) | 一次启动结束的时候**说清楚为什么**：从 `ikernel.log` 的末尾拿原因（guest 进程和它的信号、launchd 的退出状态），显示在屏幕上 | 带过来（watch 那半现在也带上了：`73a2caa` 已经在树里） |
+| `55c51e9` (#336) | 安装器：Info.plist 的两种格式都认，说得出为什么读不了 | 带过来；0.4-2 起包里的 `idroid-installd` 是官方 v0.4 的，这条**生效了** |
+| `7e59fc3` (#205) | 传感器：加速度、陀螺仪、磁力仪，设备运动与**屏幕旋转**来自 Android 的传感器 | **没带**：它是 v0.4 **之后**的提交，官方 v0.4 里没有。按「与 0.4 官方保持一致」不纳入 |
+| `6aa60bc` (#291) | 手机音量跟着 iOS 走 | 直接带过来（App 的 `VolumeLink.java`、内核的 `kVolumeDevice`） |
+| `73a2caa` (#250) | watchOS：在 App 里当第二个设备启动 Apple Watch 的固件（实验） | 直接带过来（`Device.java`、`WatchCase.java`、`kernel/identity.*`） |
 
-**第三批没带的四个，理由和前面一样：要重建本 fork 不重建的东西。** `7e59fc3` 和 `73a2caa`
-要 Go 重编 fwprep，`6aa60bc` 要用 iOS SDK 重编 guest 的音频驱动，`9861659` 改的是
-本 fork 根本没有的那个源文件。
+**官方 v0.4 现在是这个分支的父提交**（真的合并：树是合并出来的，父提交是官方 v0.4）。
 
-**上游的 v0.4 现在是这个分支的父提交**（`d5bfc3a`，合并策略 `ours`，**文件一个没动**）。
-那一笔不改任何东西，为的是三件事：`git describe` 从 **v0.4** 数起（在那之前 v0.4 只是被
-cherry-pick 进来，最近的标签还是 v0.3，包名就写着 0.3）；上游自己的历史在这里够到
-v0.4 这个标签；下一次上游有更新时，就是一次普通的合并，不用再摘一遍。
+**0.4-2 把「取自上游包」的那几层换成了官方 v0.4 的包；0.4-3 把整棵树都对齐了。**
+0.4-1 与官方 v0.4 之间最大的差距是「源码带了、跑着的包里没有」；0.4-2 补上了包里那几层；
+0.4-3 连源码也对齐了——**上游 v0.4 的 38 个提交，现在树里一个不缺**。
 
-**没带的三个，原因是同一个：它们要重建本 fork 不重建的东西。**
+| 取自上游包的层 | 0.4-1 取自 | 0.4-2 与 0.4-3 取自 |
+|---|---|---|
+| GPU（Rust）：`libgpuhost.so`、`libreims_vgpu*.so`、`reims-graphics.bundle` | 官方 **v0.3** | 官方 **v0.4** |
+| 固件准备（Go）：`libfwprep.so` | 官方 v0.3 | 官方 **v0.4** |
+| guest（iOS SDK）：扬声器驱动、installer/dns 守护进程、**相机 provider** | 官方 v0.3 | 官方 **v0.4** |
+| Vulkan 驱动与它的 hook：`libvulkan_freedreno.so`、`libidroid_vulkan.so` 等 6 个 | 无 | 官方 **v0.4** |
 
-- `905be2f`（Mali 硬渲染）：要 Rust 重编 GPU 二进制才生效，而本 fork 的 GPU 组件取自官方
-  v0.3 的包（见「构建说明」）。它还要并进 `gpu/patches/metal2vulkan.patch` 的四千多行 Rust
-  diff —— 那个补丁文件在本 fork 里是**重基过的**（对着更新的 metal2vulkan 提交，并且删掉了
-  calibrated_timestamps 那三个 hunk），本机既没有 Rust 工具链也没有 metal2vulkan 的源码，
-  合并出来的结果没法验证，所以不并。
-- `a5770db`（小组件和壁纸）：要 Go 重编 `libfwprep.so`，本 fork 没有 Go，包里用的还是官方
-  v0.3 的 fwprep。只并 App 那一半，会让 App 去要 fwprep 没有准备出来的东西。
-- `08f453e`（相机接 Camera2）：同样要 Go 编译 `tools/fwprep/camera.go`（外加 iOS 侧的 provider
-  和预览层，要 Objective-C 工具链）。不并之后，iOS 的相机程序还是打不开摄像头，和上游加这个
-  功能之前一样。
+于是上游 v0.4 的这些东西**在包里**了：相机的整条链（见 2i）、GPU 的惊群（`21965d8`）、
+等面板释放在飞画面（`4dd9653`）、圆角毛刺（`7f3a2b1`）、BGR10_XR 的混合（`6a92751`）、
+Mali-G715 的硬渲染（`905be2f`）、小组件和壁纸（`a5770db`，要 v0.4 的 fwprep）、
+fwprep 的 LZVN 分段（`32bd119`）。
 
-**GPU 那几个提交带来的东西，跑着的包里没有。** 它们改的是 GPU 的 Rust 源码和补丁文件；
-本 fork 只编 `kernel/`，包里那三个 `libgpuhost.so`／`libreims_vgpu*.so` 还是官方 v0.3 的。
-带上它们是为了让源码跟上上游，不是为了让手机上的 GPU 变快。
+GPU 与内核之间的协议（`kernel/gpu_link.h`）在 v0.3 和 v0.4 之间**没有变**，所以 v0.4 的
+GPU host 和本 fork 的内核（= 上游 v0.4 的内核 + 本 fork 自己的 WiFi 那点活）对得上。
 
-再往前还有上游更早的两个提交没整体合，原因一样：`d56e3d1`（Adreno 740 走 Mesa Turnip）
-要 Rust 重编 GPU 二进制，`32bd119`（fwprep 的 LZVN 分段）要 Go 重编 fwprep，本机两者都没有，
-仍旧复用官方 v0.3 包里的二进制。本 fork 还把 Turnip 那条路整个删了（`gpu/host/vulkan_shim.c`
-和 `--driver`），因为这台机器的 Adreno 830 用手机自己的驱动就够了。
+**仍然没有的只有一条**：`7e59fc3`（传感器与屏幕旋转）——它是 v0.4 **之后**的提交，官方 v0.4 里
+没有；按「与 0.4 官方保持一致」不纳入。要带它得重编 fwprep（注册表里要有那些 HID 传感器服务，
+还要重新启用 `locationd`），而本机没有 Go。
+
+**GPU 那几个提交带来的东西，现在在包里了。** 它们改的是 GPU 的 Rust 源码和补丁文件；
+本 fork 只编 `kernel/`，包里那三个 `libgpuhost.so`／`libreims_vgpu*.so` 现在是官方
+**v0.4** 的。带上源码是为了让源码跟上上游。
+
+`d56e3d1`（Adreno 740 走 Mesa Turnip）这一版**源码和二进制都齐了**：`gpu/host/gpu-host.cpp`
+里的 `--driver` 和 `use_driver` 回来了，`Gpu.java` 也有了 `TURNIP` 与那套「先试 Turnip、
+不行再试手机自己的驱动」的逻辑，包里还带着 `libvulkan_freedreno.so` 和它的 shim。
+这台机器的 Adreno 830 用手机自己的驱动就够，App 会先试手机自己的。
+
+### 2i. 相机：官方 v0.4 有，本 fork 的 0.4-1 没有，0.4-2 起有了
+
+官方 v0.4 的相机（`08f453e`，#231）是一整条链，四段：
+
+1. **guest 的 provider**（`guest/camera/provider.m`，iOS SDK 编，要 Mac）：在 root 里
+   注册相机服务，把 Camera2 的帧转成 iOS 的相机；
+2. **固件准备**（`tools/fwprep/camera.go`，Go）：把 provider、capture profile 和注册表
+   里的相机服务装进 root；
+3. **App**（`app/src/.../CameraLink.java`）：前台 Android 侧的 Camera2 桥，绑一个
+   `camera.sock`，把镜头清单写成 `camera-capabilities.json`，再调 `fwprep camera`；
+4. **内核**（`kernel/bsd.cpp` 的 `open_camera`）：guest 打开 `/dev/idroid-camera-stream`
+   时，内核连上 App 那个 socket（`camera.sock` 就在 root 的旁边，正是 App 绑的地方）。
+
+**0.4-1 里这条链是断的**：App 与内核那半没带，guest 的 provider 和 v0.4 的 fwprep 也没
+取（那两层取的是官方 v0.3 的包）。所以官方说相机能用，我们的包不行。
+
+**0.4-2 把四段都接上了**：App 与内核那半是上游的提交（冲突按本 fork 解决：`Gpu.java`
+保留本 fork 的部分、接上相机那半——guest 的 `cameracaptured` 只有在没有 provider 时
+才不给 GPU；`MainActivity` 两边都要：本 fork 的启动失败监视 + 相机的接线），
+provider 和 v0.4 的 fwprep 从官方 v0.4 的包取（`assets/camera/ISP.mediacapture`）。
+**0.4-3** 里这四段都还在，而且源码层也与官方 v0.4 一致（`Gpu.java`、`MainActivity.java`、
+`kernel/bsd.cpp` 都是「官方 + 本 fork」的样子）。
+
+第一次用会弹系统的相机权限框（manifest 里加了 `android.permission.CAMERA`）。
 
 ### 3. 卡顿：先确认 GPU 渲染有没有启动
 
@@ -713,21 +771,31 @@ kernel/bsd_net.cpp                     NECP 的接口列表：en0 的类型（Wi
 kernel/mig.cpp, kernel/mig.h           MIG 消息里的 OOL 描述符（官方那边直接跳过，我们记下它指向哪里）
 kernel/battery.h, kernel/battery.cpp   电池链：首发读数的窗口、手机的其它状态
 kernel/hostlink.h, kernel/hostlink.cpp 电池链的记录格式（40 → 128 字节）
+kernel/bsd.cpp                       上游的相机：guest 打开 /dev/idroid-camera-stream 时，
+                                       内核连上 App 的 camera.sock（上游提交 08f453e）
 CMakeLists.txt                         加入 resolv.cpp
-app/src/.../MainActivity.java          excludeBottom() 手势排除区（按 dp）；自己把系统栏藏起来并守住
+app/src/.../MainActivity.java          excludeBottom() 手势排除区（按 dp）；自己把系统栏藏起来并守住；
+                                       相机的接线与权限回调（上游提交 08f453e）
 app/src/.../PanelView.java             把 Home 滑动转交 iOS；画面按设置铺满屏幕
 app/src/.../PanelFit.java              新增：画面填充方式（拉伸/裁切/适应）
+app/src/.../CameraLink.java            上游的相机桥：前台 Android 的 Camera2 → guest 的相机
+app/src/.../GuestFiles.java            上游的相机：把 provider 装进 root，枚举镜头，跑 fwprep camera
+app/src/.../Gpu.java                   SwiftUI 用不用 GPU 的开关（默认关，同上游）；没有相机
+                                       provider 时，guest 的 cameracaptured 不给 GPU（上游提交）
 app/src/.../BatteryLink.java           把手机的电量、WiFi、蓝牙、亮度、运营商一起发给内核；
                                        WiFi 的名字用 root 读（Android 对没定位权限的 App 隐藏它）
 app/src/.../SettingsActivity.java      设置页：填充方式、装 IPA、SwiftUI GPU 开关、重启 iOS
 app/src/.../Installer.java             安装单个 IPA 的入口；加密的包用对话框说清楚
 app/src/.../MachO.java                 新增：读 Mach-O 的加密标志（哪个可执行文件被加密）
-app/src/.../Gpu.java                   SwiftUI 用不用 GPU 的开关（默认关，同上游）
-app/AndroidManifest.xml                桌面上多一个「设置」图标（activity-alias）；读本机状态的权限
+app/AndroidManifest.xml                桌面上多一个「设置」图标（activity-alias）；读本机状态的权限；
+                                       相机权限（上游提交 08f453e）
 app/res/values/strings.xml             新文案
 app/res/values-zh/strings.xml          新文案（中文）
-gpu/host/gpu-host.cpp, gpu/README.md   去掉 Mesa Turnip 那条路（Adreno 830 不需要它）
-gpu/patches/metal2vulkan.patch         重基到更新的 metal2vulkan 提交，并去掉 calibrated_timestamps
+guest/camera/                          上游的相机 provider（Objective-C，要 Mac 编；包里取官方
+                                       v0.4 的二进制 assets/camera/ISP.mediacapture）
+tools/fwprep/camera.go                 上游的相机的固件准备（Go；包里取官方 v0.4 的 libfwprep.so）
+gpu/host/gpu-host.cpp, gpu/README.md   0.4-3 起整块取官方 v0.4（Mesa Turnip 那条路回来了）
+gpu/patches/metal2vulkan.patch         0.4-3 起整块取官方 v0.4（重基到更新的 metal2vulkan 提交）
 device/15pro.env                       这台小米 15 Pro 的档案
 scripts-15pro/                         不依赖 Mac 的构建、安装、诊断脚本
 patches/                               相对上游的补丁导出
@@ -735,6 +803,9 @@ README.md, README.upstream.md          本 fork 的说明；上游的说明放�
 ```
 
 App 的 Java 代码只改上面这些，包名、端口、socket 名都是上游原样。
+
+**0.4-3 起，树的底子是官方 v0.4 整棵**（`v0.4` = `b3ab055`），本 fork 改动的是上面这张表里的
+文件；其余一律与官方一致（见 2h）。
 
 ---
 
@@ -865,23 +936,25 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
   要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
-**当前这一版：0.4-1**（2026-12-11 打的；SHA-256
-`eadf075fae45bd149b8271701067fc6d27a3772a4cf380808b9b2224145a050c`，17,266,802 字节，
-versionCode 245；这个包对应仓库里的标签 `v0.4-1`）。它是
-**0.3-61（上游 17 个提交 + WiFi 接口）+ 亮度回退到官方 + 官方 v0.4 的 8 个提交**
-合在一起的一个包（见 2h、2g-2 和 2g-5）。
+**当前这一版：0.4-3**（SHA-256 见下）。它是
+**官方 v0.4 的整棵树 + 本 fork 自己的改动**合在一起的一个包（见 2h、2g-2、2g-5 和 2i）。
+**和 0.4-2 的差别**：0.4-2 只是把「取自上游包」的那几层换成官方 v0.4 的包，**源码**里还差着
+上游 v0.4 的 10 个提交（watchOS、手机音量、相机那半之外的 fwprep 小组件与壁纸、
+fwprep 的 LZVN 与 IPv4 回退、Adreno 740 的 Turnip、Mali 的硬渲染、#142 的空间检查、
+站点的 llms.txt 等）；0.4-3 把**树本身**也对齐了——上游 v0.4 的 38 个提交，现在一个不缺。
 **版本号怎么来的**：本 fork 给自己的发行版打标签（`v0.4-1` 是**第一个基于官方 v0.4 的**，
 往后 `v0.4-2`、`v0.4-3`……），包名就是那个标签
-（`iDroid-15pro-0.4-1.apk`）；版本里的那个数字是**本 fork 的发行序号**，不是提交数。
-上游的 v0.4 已经用一次「只记不改」的合并（`d5bfc3a`，策略 `ours`，**文件一个没动**）
-变成这个分支的父提交——在那之前 v0.4 只是被 cherry-pick 进来，`git describe` 看到的最近
-标签还是 v0.3，包名就写着 0.3。
+（`iDroid-15pro-0.4-3.apk`）；版本里的那个数字是**本 fork 的发行序号**，不是提交数。
+上游的 v0.4 现在是**这个分支的父提交**（真的合并，树是合并出来的）。
 **还没有在真机上跑过**——这台机器的 USB 掉线了，`adb` 连不上，装不了也测不了。
 装上以后要看三样东西：
 
 - iOS 能不能起来（0.3-37 那种 backboardd 连崩三次的情况不能再有）；
 - **屏幕亮不亮**：这一版把亮度退回了官方，屏幕的光是 Android 的亮度，**不再被 iOS 的
   亮度压暗**（见 2g-2）；
+- **相机能不能开**：iOS 的相机程序打开后，App 的相机桥要连上（`files/camera.sock`），
+  第一次会弹系统的相机权限框；App 的日志里会有 `iDroidCamera` 那几行，
+  固件准备的结果在 `files/fwprep-camera.log`（见 2i）；
 - WiFi 的接口建起来没有：`ikernel: IOKit registry: the network interface is added (en0,
   a Wi-Fi one)`，以及 guest 有没有在读它：`the network interface's properties are read`；
   guest 新问了哪些名字：`ikernel: IOKit wants: <名字> of en0 (IO80211Interface)`——
