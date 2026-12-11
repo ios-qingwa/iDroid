@@ -39,7 +39,6 @@ constexpr uint32_t kTouchMagic = 0x43544449;  // 'IDTC'
 constexpr uint32_t kKeyMagic = 0x594b4449;    // 'IDKY'
 constexpr uint32_t kTimeMagic = 0x4d544449;   // 'IDTM'
 constexpr uint32_t kNoPicturesMagic = 0x504e4449;  // 'IDNP'
-constexpr uint32_t kBrightnessMagic = 0x52424449;  // 'IDBR'
 
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
@@ -48,8 +47,6 @@ uint32_t g_host_changes = 0;  // those of pictures the GPU's host shows itself (
 std::atomic<bool (*)(Picture*)> g_scanout_lock{nullptr};
 std::atomic<void (*)()> g_scanout_unlock{nullptr};
 bool g_power = true;
-// The brightness iOS asks for, in a thousandth; -1: the guest has not said.
-int g_brightness = -1;
 // A client of the panel link: the app that shows the panel, a tool beside it (tools/panel.py).
 struct PanelClient {
   int fd;
@@ -217,29 +214,22 @@ void* serve_client(void* arg) {
   std::vector<uint8_t> out;
   uint64_t sent_hash = 0, scanned_at = 0;
   int sent_power = -1;
-  int sent_brightness = -1;
   while (true) {
     uint32_t hdr[4] = {};
     pthread_mutex_lock(&g_lock);
-    while (!client.gone && g_changes == seen && sent_power == g_power &&
-           sent_brightness == g_brightness)
+    while (!client.gone && g_changes == seen && sent_power == g_power)
       pthread_cond_wait(&g_cond, &g_lock);
     bool gone = client.gone;
     bool power_changed = !gone && sent_power != g_power;
-    bool brightness_changed = !gone && sent_brightness != g_brightness;
     if (power_changed) {
       sent_power = g_power;
       hdr[0] = kPowerMagic;
       hdr[1] = g_power;
       hdr[2] = static_cast<uint32_t>(g_refresh_hz);
-    } else if (brightness_changed) {
-      sent_brightness = g_brightness;
-      hdr[0] = kBrightnessMagic;
-      hdr[1] = static_cast<uint32_t>(g_brightness);
     }
     pthread_mutex_unlock(&g_lock);
     if (gone) break;
-    if (power_changed || brightness_changed) {
+    if (power_changed) {
       if (!write_all(fd, hdr, sizeof hdr)) break;
       continue;
     }
@@ -595,15 +585,6 @@ void set_input_sink(InputSink sink) { g_sink.store(sink); }
 void power(bool on) {
   pthread_mutex_lock(&g_lock);
   g_power = on;
-  pthread_cond_broadcast(&g_cond);
-  pthread_mutex_unlock(&g_lock);
-}
-
-void brightness(int permille) {
-  if (permille < 0) permille = -1;
-  if (permille > 1000) permille = 1000;
-  pthread_mutex_lock(&g_lock);
-  g_brightness = permille;
   pthread_cond_broadcast(&g_cond);
   pthread_mutex_unlock(&g_lock);
 }

@@ -455,7 +455,6 @@ struct Node {
 std::vector<Node> g_nodes;
 int g_dt_root = -1;
 int g_battery = -1;  // the power source (kernel/battery.h)
-int g_backlight = -1;  // the backlight service, as iOS's CoreBrightness looks for it
 int g_wifi = -1;  // the network interface, as SystemConfiguration enumerates it
 bool g_loaded = false;
 
@@ -509,242 +508,6 @@ void dump_watched() {
 }
 
 bool conforms(const Node& n, const std::string& cls);
-
-// The number a property holds, as a plain integer: the device tree keeps its
-// numbers as data (four bytes, little endian; the ones that are nits are 16.16).
-uint64_t number_of(const Value& v) {
-  if (v.t == Value::kNumber) return v.num;
-  if (v.t == Value::kData) {
-    if (v.s.size() >= 4) {
-      uint32_t u;
-      memcpy(&u, v.s.data(), 4);
-      return u;
-    }
-    if (v.s.size() == 1) return static_cast<uint8_t>(v.s[0]);
-  }
-  return 0;
-}
-
-// The panel's brightest light the user may ask for, in nits: the device tree's
-// "user-accessible-max-nits" is 16.16 (850 nits on this panel).
-int panel_max_nits() {
-  for (size_t i = 0; i < g_nodes.size(); ++i) {
-    if (g_nodes[i].name != "backlight") continue;
-    const Value* v = g_nodes[i].props.get("user-accessible-max-nits");
-    if (!v) continue;
-    const uint64_t nits16 = number_of(*v);
-    if (nits16 > 65536) return static_cast<int>(nits16 / 65536);
-  }
-  return 850;
-}
-
-// The brightness a guest wrote, in a thousandth of the screen's light. The unit is
-// the key's: "backlight-level" and "brightness" are the slider's own scale (0..65536,
-// 0x8000 is half), the nits are nits (16.16 when they come with the new backlight
-// architecture), and "DisplayBrightness" is where the slider is, not how bright the
-// panel is, so it is not applied. What is written is written down, so that a unit
-// that is not the one here is read off the log instead of guessed at.
-int brightness_of(const char* key, const Value& v) {
-  if (!strcmp(key, "Brightness_Scale") || !strcmp(key, "DisplayBrightness")) return -1;
-  if (v.t != Value::kNumber) return -1;
-  double d;
-  if (v.bits <= 32) {
-    float f;
-    memcpy(&f, &v.num, 4);
-    // A float between 0 and 1 is a brightness; anything else is a count.
-    d = (f > 0.0f && f <= 1.0f) ? f : static_cast<double>(static_cast<uint32_t>(v.num));
-  } else {
-    // 64 bits: a number, or the bits of a double (the kernel's OSNumber keeps a
-    // float's bits). A double that is a fraction of the light is taken as one.
-    double as_double;
-    memcpy(&as_double, &v.num, 8);
-    d = (as_double > 0.0 && as_double <= 1.0) ? as_double : static_cast<double>(v.num);
-  }
-  if (!strcmp(key, "backlight-level")) {
-    if (d < 0.0 || d > 65536.0) return -1;
-    return static_cast<int>(d * 1000.0 / 65536.0 + 0.5);
-  }
-  if (!strcmp(key, "brightness")) {
-    if (d < 0.0 || d > 65536.0) return -1;
-    if (d <= 1.0) return static_cast<int>(d * 1000.0 + 0.5);  // a fraction of the light
-    return static_cast<int>(d * 1000.0 / 65536.0 + 0.5);
-  }
-  // Nits: the panel's own scale, or 16.16 of it (the new architecture's way).
-  if (!strcmp(key, "brightness-nits") || !strcmp(key, "IOMFBBrightnessLevel")) {
-    const double nits = d > 65536.0 ? d / 65536.0 : d;
-    if (nits < 0.0 || nits > 10000.0) return -1;
-    const int max = panel_max_nits();
-    int permille = static_cast<int>(nits * 1000.0 / (max > 0 ? max : 850) + 0.5);
-    return permille > 1000 ? 1000 : permille;
-  }
-  return -1;
-}
-
-// A property of a node, made if it is not there.
-Value& prop_of(int node, const char* key) {
-  Value& props = g_nodes[node].props;
-  if (props.t != Value::kDict) props.t = Value::kDict;
-  for (auto& kv : props.dict)
-    if (kv.first == key) return kv.second;
-  props.dict.emplace_back(key, Value());
-  return props.dict.back().second;
-}
-
-// What a guest writes to a service: the brightness is the one that matters here. The
-// value goes back to the service it was written to (so that the guest reads what it
-// wrote) and the host is told (so that the phone's screen is as bright as iOS says).
-void take_properties(int target, const Value& props) {
-  for (const auto& kv : props.dict) {
-    const std::string& key = kv.first;
-    if (key != "brightness" && key != "backlight-level" && key != "brightness-nits" &&
-        key != "IOMFBBrightnessLevel" && key != "DisplayBrightness" && key != "Brightness_Scale")
-      continue;
-    const int permille = brightness_of(key.c_str(), kv.second);
-    if (target >= 0 && target < static_cast<int>(g_nodes.size())) {
-      Value& slot = prop_of(target, key.c_str());
-      slot = kv.second;
-    }
-    if (permille < 0) {
-      // A key that is written but not applied is written down too: what it was is
-      // what says whether it should be applied.
-      logf("ikernel: the brightness key %s is written but not applied", key.c_str());
-      continue;
-    }
-    logf("ikernel: the brightness is %d%% (%s)", permille, key.c_str());
-    hostlink::brightness(permille);
-  }
-}
-
-// The backlight, as iOS's CoreBrightness looks for it: a service that conforms to
-// "AppleARMBacklight" and has "backlight-control" set. The brightness is read and
-// written as a property of it, so the slider has something to move; there is no such
-// service here, which is why it does not. Added here rather than by fwprep so that a
-// root prepared before has it too.
-//
-// What it has to have is not a guess. On 0.3-37 the guest found this service, asked
-// it for "IODisplayParameters", and the NULL it got back took backboardd down with
-// it (three SIGSEGVs, then SpringBoard aborting on a NULL). The shape of the service
-// is the one the public reverse engineering of CoreBrightness gives (the K90
-// project's notes of 2026-11-02, and the reference implementation of a backlight
-// service for iOS 16.5): "backlight-control" is what it is matched on,
-// "IODisplayParameters" is what it is asked first, and the panel's own numbers (the
-// marketing table, the calibration, the nits) are what it is asked next. The panel's
-// numbers are in the device tree's own "backlight" node; they are copied over, so
-// that the service answers with the same numbers whichever node the guest looks at.
-void add_backlight_service() {
-  int platform = -1, panel = -1;
-  uint64_t top = 0;
-  for (size_t i = 0; i < g_nodes.size(); ++i) {
-    if (conforms(g_nodes[i], "AppleARMBacklight")) return;
-    if (platform < 0 && g_nodes[i].cls == "AppleARMPE") platform = static_cast<int>(i);
-    if (panel < 0 && g_nodes[i].name == "backlight") panel = static_cast<int>(i);
-    if (g_nodes[i].id > top) top = g_nodes[i].id;
-  }
-  if (platform < 0) return;
-  auto str = [](const char* s) {
-    Value v;
-    v.t = Value::kString;
-    v.s = s;
-    return v;
-  };
-  auto num = [](uint64_t n, uint32_t bits) {
-    Value v;
-    v.t = Value::kNumber;
-    v.bits = bits;
-    v.num = n;
-    return v;
-  };
-  auto f32 = [](float f) {
-    Value v;
-    v.t = Value::kNumber;
-    v.bits = 32;
-    uint32_t u;
-    memcpy(&u, &f, 4);
-    v.num = u;
-    return v;
-  };
-  auto flag = [](bool b) {
-    Value v;
-    v.t = Value::kBool;
-    v.b = b;
-    return v;
-  };
-
-  Node n;
-  n.name = n.cls = "AppleARMBacklight";
-  n.chain = {"AppleARMBacklight", "IOService", "IORegistryEntry", "OSObject"};
-  n.id = top + 1;
-  n.planes = 1;
-  n.props.t = Value::kDict;
-  n.props.dict = {{"IOClass", str("AppleARMBacklight")},
-                  {"IOProviderClass", str("IOResources")},
-                  {"IOMatchCategory", str("AppleARMBacklight")},
-                  {"IOUserClientClass", str("AppleARMBacklightUserClient")},
-                  {"backlight-control", flag(true)}};
-
-  // The parameters of the display: what the guest reads first. The brightness is
-  // 0..65536, half of it is 0x8000.
-  {
-    Value brightness, parameters;
-    brightness.t = Value::kDict;
-    brightness.dict = {{"min", num(0, 32)}, {"max", num(65536, 32)}, {"value", num(32768, 32)}};
-    parameters.t = Value::kDict;
-    parameters.dict = {{"brightness", brightness}};
-    n.props.dict.emplace_back("IODisplayParameters", parameters);
-  }
-
-  // The panel's own numbers, from the device tree's backlight node: the marketing
-  // table, the nits, the limits. (The name and the phandle are the tree's own.)
-  if (panel >= 0) {
-    for (const auto& kv : g_nodes[panel].props.dict) {
-      if (kv.first == "name" || kv.first == "AAPL,phandle") continue;
-      n.props.dict.emplace_back(kv.first, kv.second);
-    }
-    // The calibration the new backlight architecture asks for: nine numbers, each
-    // its value times 65536, every one of them wanted (the reference
-    // implementation's list, with the panel's own numbers where it has them).
-    const Value* lmax = g_nodes[panel].props.get("LmaxProduct");
-    const Value* lmid = g_nodes[panel].props.get("LmidProduct");
-    const Value* lmin = g_nodes[panel].props.get("LminProduct");
-    const Value* umax = g_nodes[panel].props.get("user-accessible-max-nits");
-    if (lmax && lmid && lmin) {
-      const uint64_t mx = number_of(*lmax), md = number_of(*lmid), mn = number_of(*lmin);
-      const uint64_t ux = umax ? number_of(*umax) : mx;
-      Value calibration;
-      calibration.t = Value::kDict;
-      calibration.dict = {{"current-for-max-backlight", num(20ull * 65536, 32)},
-                          {"current-for-mid-backlight", num(350617, 32)},
-                          {"hardware-max-current-limit", num(28ull * 65536, 32)},
-                          {"lMaxProduct", num(mx, 32)},
-                          {"lMidProduct", num(md, 32)},
-                          {"lMinProduct", num(mn, 32)},
-                          {"lMaxPanel", num(ux, 32)},
-                          {"lMidPanel", num(md, 32)},
-                          {"lMinPanel", num(mn, 32)}};
-      n.props.dict.emplace_back("backlight-calibration-parameters", calibration);
-    }
-  }
-
-  // The brightness the guest reads back: where the slider is now, in the slider's
-  // own scale, and the panel's light in nits (16.16, the new architecture's way).
-  {
-    uint64_t nits16 = 55705600ull;  // 850 nits: the user's maximum
-    if (panel >= 0) {
-      if (const Value* v = g_nodes[panel].props.get("override-boot-brightness-nits"))
-        nits16 = number_of(*v);
-    }
-    n.props.dict.emplace_back("brightness", num(32768, 32));
-    n.props.dict.emplace_back("brightness-nits", num(nits16, 32));
-    n.props.dict.emplace_back("brightness-nits-cap", num(55705600ull, 32));
-    n.props.dict.emplace_back("DisplayBrightness", f32(0.5f));
-  }
-
-  n.parent = platform;
-  g_nodes[platform].children.push_back(static_cast<int>(g_nodes.size()));
-  g_nodes.push_back(std::move(n));
-  g_backlight = static_cast<int>(g_nodes.size()) - 1;
-  logf("ikernel: IOKit registry: the backlight service is added");
-}
 
 int add_node(const Value& v, int parent) {
   int idx = static_cast<int>(g_nodes.size());
@@ -1108,7 +871,6 @@ void load() {
   add_network_stack();
   add_network_interface();  // the interface iOS's networks are named after
   add_smc();  // the SMC's keys endpoint, so PerfPowerServices stops walking them
-  add_backlight_service();  // the backlight iOS's brightness slider moves
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
     if (conforms(g_nodes[i], "IOPMPowerSource")) g_battery = static_cast<int>(i);
   dump_watched();
@@ -1441,59 +1203,6 @@ bool parse_matching(const std::string& s, Value* m) {
   if (!s.empty() && (static_cast<uint8_t>(s[0]) == 0xd3 || static_cast<uint8_t>(s[0]) == 0xd4))
     return BinParser(reinterpret_cast<const uint8_t*>(s.data()), s.size()).parse(m);
   return XmlParser(s).parse(m);
-}
-
-// What came, as text: the bytes that are not a dictionary are written down, so
-// that the way they come can be read off the log.
-std::string as_text(const std::string& s) {
-  std::string r;
-  for (size_t i = 0; i < s.size() && i < 200; ++i) {
-    const unsigned char c = static_cast<unsigned char>(s[i]);
-    r += (c >= 0x20 && c < 0x7f) ? static_cast<char>(c) : '.';
-  }
-  return r;
-}
-
-// The properties a guest writes to a service: they come as a dictionary, in one of
-// the ways MIG passes an object. Every one of them is tried; what comes is written
-// down when none of them fits, so that the way it comes can be read off the log.
-//
-// The way it comes is known (XNU's iokit.defs: "in properties: io_buf_ptr_t,
-// physicalcopy"): the dictionary is an array of bytes that does not fit in the
-// message, so it travels beside it, in a descriptor that names where it is and how
-// long it is. Those bytes are still in the one who sent them, so they are read from
-// there. (Until 0.3-38 the descriptor was walked past and the dictionary was lost:
-// the brightness the guest wrote was never seen.)
-bool read_properties(const Request& rq, Value* out, std::string* raw) {
-  {  // the data the message carries beside itself
-    for (uint32_t i = 0; i < rq.nool; ++i) {
-      const uint64_t addr = rq.ool_addr[i], size = rq.ool_size[i];
-      if (!addr || !size || size > (1u << 20) || !vm::range_in_guest(addr, size)) continue;
-      std::string blob(reinterpret_cast<const char*>(addr), size);
-      if (parse_matching(blob, out) && out->t == Value::kDict) return true;
-      if (raw) *raw = blob;
-    }
-  }
-  {  // inband: a count and the bytes
-    Reader r(rq);
-    std::string blob = r.inband();
-    if (!blob.empty() && parse_matching(blob, out) && out->t == Value::kDict) return true;
-  }
-  {  // the same, with the offset MIG puts in front of a c_string
-    Reader r(rq);
-    std::string blob = r.cstr();
-    if (!blob.empty() && parse_matching(blob, out) && out->t == Value::kDict) return true;
-  }
-  {  // an address and a size: the dictionary is in this process's memory
-    Reader r(rq);
-    uint64_t addr = r.u64();
-    uint64_t size = r.u64();
-    if (addr && size && size <= (1u << 20) && vm::range_in_guest(addr, size)) {
-      std::string blob(reinterpret_cast<const char*>(addr), size);
-      if (parse_matching(blob, out) && out->t == Value::kDict) return true;
-    }
-  }
-  return false;
 }
 
 std::string describe(const Value& m) {
@@ -2463,27 +2172,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (rq.id == 2816 && kind == Kobj::kIoConnect && rq.kobj_data < g_conns.size() &&
           conforms(g_nodes[g_conns[rq.kobj_data].node], gpu::kServiceClass))
         gpu::close(g_conns[rq.kobj_data].type);
-      if (rq.id == 2828 || rq.id == 2821) {
-        // What the guest writes to a service: the brightness is the one that matters.
-        int target = node;
-        if (rq.id == 2821 && kind == Kobj::kIoConnect && rq.kobj_data < g_conns.size())
-          target = g_conns[rq.kobj_data].node;
-        Value props;
-        std::string raw;
-        if (read_properties(rq, &props, &raw))
-          take_properties(target, props);
-        else {
-          // What came, in bytes: the way MIG passes the dictionary is read off this.
-          char hex[200] = {};
-          uint32_t n = rq.data_size > 60 ? 60 : rq.data_size;
-          for (uint32_t k = 0; k < n; ++k) snprintf(hex + 3 * k, 4, "%02x ", rq.data[k]);
-          logf("ikernel: IOKit set_properties: %u bytes that are not a dictionary: %s", rq.data_size, hex);
-          if (!raw.empty())
-            logf("ikernel: IOKit set_properties: %zu bytes beside the message: %s", raw.size(),
-                 as_text(raw).c_str());
-        }
-        out.u32(0);  // result
-      }
+      if (rq.id == 2828 || rq.id == 2821) out.u32(0);  // result
       return true;
     case 2831:  // io_service_get_busy_state
       out.u32(0);
