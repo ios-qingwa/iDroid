@@ -370,8 +370,44 @@ guest 里的 iOS 要能读本机的状态，靠的是两段：
   (disp0) selector 27 scalars[ 1 ] in 0 bytes ... out 3084/0`。同一个调用最多写 64 次，
   免得每帧都调的调用把日志撑爆。
 
-**哪个调用带着亮度，看数字就能认出来**：一个 0..1 的 float，或者一个百分比，就是它。
-拿到那天的日志之后，就把该转发给宿主的转发出去（内核 → App → 安卓这边的窗口亮度）。
+### 2g-2. 亮度的根因：guest 里没有 `AppleARMBacklight` 这个服务
+
+**iOS 的亮度是怎么调的（公开逆向结论，K90 项目的调研，2026-11-02）**：
+
+> 控制中心和「设置」把 **0~1 的浮点数**交给 `BKSDisplayBrightnessSet`，发到
+> `com.apple.backboard.hid.services`，在 backboardd 里由 **CoreBrightness 的 `BLControl`**
+> 处理。`-[BLControl findBacklight]` 按 `{IOPropertyMatch:{backlight-control:true}}`
+> 匹配服务，匹配到的服务若 `IOObjectConformsTo(…, "AppleARMBacklight")` 就当成内置显示。
+> **iOS 26 的每一条调亮度路径最后都落到三个键之一**：`AppleARMBacklight` 服务上的
+> `brightness` 与 `brightness-nits`，以及 `IOMobileFramebuffer` 上的
+> `IOMFBBrightnessLevel`（单位是**尼特 × 65536**，值变化时才写）。
+
+对照我们的注册表，**三样都不在**：
+
+- **没有 `AppleARMBacklight` 这个服务**（只有设备树里的 `core-brightness`、`backlight`
+  这两个 DT 节点，类只是 `IOService`，`IOObjectConformsTo` 不通过）；
+- 内核的 `set_properties`（MIG 2828 / 2821）**原来是直接丢掉的**（`out.u32(0)`），
+  guest 写的值一个都没接住；
+- `disp0` 上没有 `Brightness_Scale`（guest 读它，读不到）。
+
+**所以滑块一动 nothing：guest 连写给谁都不确定，写了也没人接。** 修法：
+
+1. **内核补出 `AppleARMBacklight` 服务**（和电池节点一个路子，在内核里建，所以旧 root
+   直接能用）：类链 `AppleARMBacklight` → `IOService` → …，属性 `backlight-control` =
+   true、`brightness`、`brightness-nits`。
+2. **接住 guest 写的属性**：`set_properties` / `connect_set_properties` 的字典被读出来，
+   里面的 `brightness` / `brightness-nits` / `IOMFBBrightnessLevel` / `Brightness_Scale`
+   被记下（**写回它写的那服务**，guest 再读时读到的就是自己写的），同时
+   **换算成手机屏幕的千分比**告诉宿主。
+3. **宿主照做**：面板链路上多一条 `IDBR` 记录（千分比），App 收到后设窗口的
+   `screenBrightness` —— 手机这块屏是这里唯一的光，**iOS 的滑块说了算**。
+
+**单位是量出来的，不是猜的**：每个值都按它来的键名换算（`brightness` 是 0~1 的 float，
+`brightness-nits` 是尼特，`IOMFBBrightnessLevel` / `Brightness_Scale` 是 65536 分之一尼特），
+换算规则和值本身都写进日志（`ikernel: the brightness is 62% (IOMFBBrightnessLevel)`），
+对不上时看日志就能改，不用再猜。
+
+顺带把 `Reader` 的读加了边界检查：字典不是按预期的样子来时，不能读过头。
 
 ### 2h. 上游这四天更新了什么（本 fork 已经带过来的）
 
