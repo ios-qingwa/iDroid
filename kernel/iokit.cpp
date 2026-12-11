@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <new>
 #include <string>
@@ -432,6 +433,38 @@ void note_wanted(const std::string& name, const std::string& who) {
   logf("ikernel: IOKit wants: %s of %s", name.c_str(), who.c_str());
 }
 
+// The nodes the guest asks about that carry the phone's own state: the display,
+// the backlight and the light sensor. What the device tree says about them, and
+// what the guest calls on them, are written down, so that what to publish is
+// measured instead of guessed.
+bool watched(const std::string& name) {
+  static const char* kNames[] = {"disp0",         "core-brightness",  "backlight",
+                                 "als",           "dcp",             "dcp0-expert",
+                                 "dcp-control",   "grimaldi",        "grimaldi-control",
+                                 "bluetooth",     "mapper-apcie2-wlan", "mapper-apcie2-bt",
+                                 "display-eeprom"};
+  for (const char* n : kNames)
+    if (name == n) return true;
+  return false;
+}
+
+// A value as one line: what the device tree says about a node, in the log.
+std::string describe(const Value& v);
+
+// The device tree's own words about the nodes the guest asks for: written down
+// once, when the registry is read. The brightness of the phone is read under a
+// name only Apple knows; what the tree has is what there is to work with.
+void dump_watched() {
+  for (size_t i = 0; i < g_nodes.size(); ++i) {
+    const Node& n = g_nodes[i];
+    if (!watched(n.name)) continue;
+    logf("ikernel: DT %s (%s, plane %d): %zu properties", n.name.c_str(), n.cls.c_str(), n.planes,
+         n.props.dict.size());
+    for (const auto& kv : n.props.dict)
+      logf("ikernel: DT %s: %s = %s", n.name.c_str(), kv.first.c_str(), describe(kv.second).c_str());
+  }
+}
+
 int add_node(const Value& v, int parent) {
   int idx = static_cast<int>(g_nodes.size());
   g_nodes.emplace_back();
@@ -676,6 +709,7 @@ void load() {
   add_smc();  // the SMC's keys endpoint, so PerfPowerServices stops walking them
   for (size_t i = 0; i < g_nodes.size() && g_battery < 0; ++i)
     if (conforms(g_nodes[i], "IOPMPowerSource")) g_battery = static_cast<int>(i);
+  dump_watched();
   ILOG(kLoad, "IOKit registry: %zu nodes, the battery is %d", g_nodes.size(), g_battery);
 }
 
@@ -1950,6 +1984,15 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (!need_node()) return true;
       uint32_t type = rd.u32();
       ILOG(kMissing, "IOServiceOpen %s type %u", g_nodes[node].cls.c_str(), type);
+      // Which services the guest opens a client on, and of what type: a name and a
+      // type, once each. What it opens and what it does not is what says whether a
+      // service of the hardware is needed at all.
+      {
+        uint64_t key = std::hash<std::string>()(g_nodes[node].name) * 131 + type * 7 + 0x5177c1b3u;
+        if (!said_before(key))
+          logf("ikernel: IOKit user client: %s (%s) type %u", g_nodes[node].name.c_str(),
+               g_nodes[node].cls.c_str(), type);
+      }
       if (conforms(g_nodes[node], gpu::kServiceClass) && type == gpu::kEventClient) {
         // A shared event's port: no connection of this process's, an object every process
         // that is handed it reads the same.
@@ -2053,6 +2096,40 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         if (!said_before(key))
           logf("ikernel: IOKit call: %s selector %u (in %zu bytes, out %u, %zu scalars)", cls.c_str(),
                selector, inband.size(), inband_out, scalars.size());
+      }
+      // The display, the backlight and the light sensor: what the guest asks of them,
+      // with the values it asks with. Which of these calls carries the brightness is
+      // what the log has to say: the numbers are there to be recognised.
+      if (!gpu_call && !frame_call && watched(g_nodes[cn.node].name)) {
+        static std::mutex lock;
+        struct Seen {
+          std::vector<uint64_t> scalars;
+          std::string inband;
+          int count = 0;
+        };
+        static std::map<std::pair<std::string, uint32_t>, Seen> seen;
+        std::lock_guard<std::mutex> hold(lock);
+        auto key = std::make_pair(g_nodes[cn.node].name, selector);
+        auto it = seen.find(key);
+        const bool fresh = it == seen.end();
+        const bool changed = fresh || it->second.scalars != scalars || it->second.inband != inband;
+        if (changed && (fresh || it->second.count < 64)) {  // 64: a call that repeats itself
+          std::string vals;
+          for (uint64_t s : scalars) vals += " " + std::to_string(s);
+          std::string hex;
+          for (size_t k = 0; k < inband.size() && k < 16; ++k) {
+            char h[4];
+            snprintf(h, sizeof h, "%02x", static_cast<unsigned char>(inband[k]));
+            hex += h;
+          }
+          logf("ikernel: IOKit call: %s (%s) selector %u scalars[%s] in %zu bytes %s out %u/%u",
+               cls.c_str(), g_nodes[cn.node].name.c_str(), selector, vals.c_str(), inband.size(),
+               hex.c_str(), scalar_out, inband_out);
+          Seen& s = seen[key];
+          s.scalars = scalars;
+          s.inband = inband;
+          ++s.count;
+        }
       }
       if (log_on(Log::kMissing) && !gpu_call && !frame_call) {
         char hex[400] = {};
