@@ -1748,7 +1748,10 @@ bool accepting(const std::string& cls) {
   return cls == "AppleMobileFileIntegrity" || cls == "IOKitDiagnostics" || cls == "AppleSEPManager" ||
          cls == "AppleKeyStore" || cls == "IOPMrootDomain" || cls == "IOMobileFramebufferShim" ||
          // The battery's own client: powerd opens it before it reads the gauge.
-         cls == "AppleSmartBatteryManagerUserClient";
+         cls == "AppleSmartBatteryManagerUserClient" ||
+         // The backlight's: the brightness is read and written as a property of the
+         // service, but a client that opens it must not be turned away.
+         cls == "AppleARMBacklightUserClient";
 }
 
 // The layout properties of an IOSurface creation dictionary.
@@ -2148,8 +2151,13 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         Value props;
         if (read_properties(rq, &props))
           take_properties(target, props);
-        else
-          logf("ikernel: IOKit set_properties: the properties do not come as a dictionary");
+        else {
+          // What came, in bytes: the way MIG passes the dictionary is read off this.
+          char hex[200] = {};
+          uint32_t n = rq.data_size > 60 ? 60 : rq.data_size;
+          for (uint32_t k = 0; k < n; ++k) snprintf(hex + 3 * k, 4, "%02x ", rq.data[k]);
+          logf("ikernel: IOKit set_properties: %u bytes that are not a dictionary: %s", rq.data_size, hex);
+        }
         out.u32(0);  // result
       }
       return true;
