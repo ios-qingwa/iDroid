@@ -790,9 +790,15 @@ Adreno 830 需要的。之前这个 fork 用的是 v0.2 的包，拿不到这些
 包名、面板端口、GPU 的 socket 名都是上游原样的（`dev.idroid.panel` / `27042` /
 `@dev.idroid.panel.gpu`），构建脚本不再改写它们。
 
-**输出的文件名带版本号**：`idroid-15pro-0.3-12-gfa76a67.apk`——上游的版本、之后跟了
+**输出的文件名带版本号**：版本名取 `git describe --tags --match 'v[0-9]*'`（工作区不干净时
+会带 `-dirty`），版本号是 `git rev-list --count HEAD`。上游自己的包长这样
+`idroid-15pro-0.3-12-gfa76a67.apk`——上游的版本、之后跟了
 多少个 commit、以及是哪个 commit 编的。这样几个包可以摆在一起而认得出哪个是哪个；
 `install.sh` 默认装 `build/apk/` 里最新的那一个。
+
+**本 fork 的发行版用的是自己的标签**：`v0.4-1` 是**第一个基于官方 v0.4 的**发行版，
+往后 `v0.4-2`、`v0.4-3`……；标签一打，`git describe` 给的就是那个标签，包名也就是它
+（`idroid-15pro-0.4-1.apk`）。标签里那个数字是**发行序号**，不是提交数。
 
 ### 签名
 
@@ -818,11 +824,17 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ✅ 内核编译通过（arm64 静态可执行文件，9.7 MB），含上游的网络栈
   （`kernel/bsd_net.cpp`）、上游新加的电池支持（`kernel/battery.cpp`）和本 fork 的
   解析器（`kernel/resolv.cpp`）
-- ✅ App 的 Java 编译通过，APK 构建成功（17,266,802 字节）
-- ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`）
-- ✅ APK 内容核对：GPU 硬渲染组件、固件准备工具、依赖许可（`NOTICES.txt`）与官方 v0.3 包
-  **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；`classes.dex`、
-  `AndroidManifest.xml` 和三个本机构建的 `.so` 确实不同
+- ✅ App 的 Java 编译通过，APK 构建成功（`0.4-1` 的那个：17,266,802 字节，
+  versionName `0.4-1`、versionCode 245）
+- ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`，证书 SHA-256
+  `cd616f21352b84671897881f9f14b06cf88737c77e717ea5d54576747aab3acc`，能覆盖安装上一版）
+- ✅ APK 内容核对：GPU 硬渲染组件、固件准备工具、依赖许可（`NOTICES.txt`）、guest 的安装器
+  与官方 v0.3 包 **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；
+  `classes.dex`、`AndroidManifest.xml` 和三个本机构建的 `.so` 确实不同
+- ✅ 内核二进制里**没有**亮度那套（`AppleARMBacklight`、`IODisplayParameters`、
+  `backlight-level` 等字样全无），**有** WiFi 那套（`IO80211Interface`、`SSID_STR`、
+  `wifi-if-type`、`wifi-if-flags`）和上游 v0.4 带进来的 `pipe2`／`dup3`／
+  `IOSurface create refused`
 - ✅ 内核二进制里确实带着本 fork 的解析器（`net.dns1`…`net.dns4`、`resolv.conf`
   字符串在内；官方 v0.3 的内核里没有）和上游的电池支持（`battery-socket`）
 - ✅ 包名、端口、socket 名与上游一致（`dev.idroid.panel` / 面板 27042 / 音频 27043 /
@@ -853,7 +865,9 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
   要显示它们得模拟无线硬件，不是补键名的事；运营商信号是上游故意不做的
 
-**当前这一版：0.4-1**（2026-12-11 打的；SHA-256 见下一段）。它是
+**当前这一版：0.4-1**（2026-12-11 打的；SHA-256
+`eadf075fae45bd149b8271701067fc6d27a3772a4cf380808b9b2224145a050c`，17,266,802 字节，
+versionCode 245；这个包对应仓库里的标签 `v0.4-1`）。它是
 **0.3-61（上游 17 个提交 + WiFi 接口）+ 亮度回退到官方 + 官方 v0.4 的 8 个提交**
 合在一起的一个包（见 2h、2g-2 和 2g-5）。
 **版本号怎么来的**：本 fork 给自己的发行版打标签（`v0.4-1` 是**第一个基于官方 v0.4 的**，
