@@ -148,6 +148,12 @@ for l in libidroid_vulkan.so libvulkan_freedreno.so libfile_redirect_hook.so \
 done
 mkdir -p "$O/assets/gpu" "$O/assets/audio" "$O/assets/daemons" "$O/assets/camera"
 cp -R "$U/assets/gpu/reims-graphics.bundle" "$O/assets/gpu/"
+# The watch's Metal bundle: the same library marked as watchOS's (the upstream's v0.4
+# carries it; Gpu.java installs it when the app is the watch).
+if [ -d "$U/assets/gpu-watch/reims-graphics.bundle" ]; then
+  mkdir -p "$O/assets/gpu-watch"
+  cp -R "$U/assets/gpu-watch/reims-graphics.bundle" "$O/assets/gpu-watch/"
+fi
 cp -R "$U/assets/audio/iDroidAudio.driver" "$O/assets/audio/"
 # The guest's daemons. The app puts what is in assets/daemons into the root's
 # /usr/libexec (GuestFiles.java): the IPA installer's daemon and the DNS bridge.
@@ -170,6 +176,7 @@ if [ "$FWPREP" = upstream ]; then
 fi
 (cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
   lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu assets/audio assets/daemons assets/camera)
+if [ -d "$O/assets/gpu-watch" ]; then (cd "$O" && $ZIP "base.apk" assets/gpu-watch); fi
 for l in libidroid_vulkan.so libvulkan_freedreno.so libfile_redirect_hook.so \
          libgsl_alloc_hook.so libhook_impl.so libmain_hook.so; do
   if [ -f "$O/lib/arm64-v8a/$l" ]; then (cd "$O" && $ZIP "base.apk" "lib/arm64-v8a/$l"); fi
