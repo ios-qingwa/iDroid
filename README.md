@@ -805,15 +805,22 @@ GPU host 和本 fork 的内核（= 上游 v0.4 的内核 + 本 fork 自己的 Wi
 就编不出来的东西（GPU 三件套、`libfwprep.so`、guest 的音频驱动与守护进程、Vulkan 驱动）。
 那个包的 SHA-256 是 `6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd0860c8`。
 
-**这一版与官方 v0.5 的差异只有三处**：
+**这一版与官方 v0.5 的差别，就是本 fork 自己的那些内容；其余一律与官方 v0.5 逐字一致**
+（`git diff v0.5` 里剩下的每一处，都是下面这些）：
 
 1. **本 fork 的无线**（2g-7）：按名字发布 `wlan`／`bluetooth` 两个控制器并回应 Apple 的私有请求
    ——**上游至今没有这一层**（它的 `kernel/` 与 `app/` 里搜 `wlan|wireless|80211|bluetooth`
    零命中，`KNOWN-ISSUES.md` 仍把「iOS shows Wi-Fi off」列为未解决）；
 2. **本 fork 的 15 Pro 适配**：面板的三种适配方式（`PanelFit` 的 FIT／STRETCH／FILL）、
-   底部上滑回 iOS 桌面（底边排除带）、解析器（`kernel/resolv.cpp`）、亮度回到上游的做法；
-3. **右边缘的手势**：v0.5 把右边缘的返回手势给了安卓（回 iOS 桌面，#281），所以本 fork 的手势
-   排除矩形**只留左边缘中段与底部那条带**——右边缘不再排除，否则回不了桌面。
+   底部上滑回 iOS 桌面（底边排除带）、解析器（`kernel/resolv.cpp`）、电池记录（128 字节那一套）、
+   IPA 安装的那些提示与对话框、SwiftUI 走 GPU 的开关、亮度回到上游的做法；
+3. **本 fork 的构建**：`scripts-15pro/`（不用 Mac 的构建、诊断、分享 root）与 `patches/`
+   里那两个补丁。
+
+**一处是上游自己改的，不是本 fork 改的**：v0.5 把右边缘的返回手势给了安卓（回 iOS 桌面，
+#281），所以右边缘不再从系统手势里排除——官方 v0.5 就是这样，本 fork 跟着它，
+只多留了底部那条自己的带子。代价是 Safari 从右边缘「前进」的手势到不了 iOS，上游自己
+也是这么取舍的。
 
 合并上游 v0.5 一共 13 处冲突，落在 7 个文件里（`README.md`、`Kernel.java`、`MainActivity.java`、
 `PanelView.java`、`kernel/bsd_net.cpp`、`kernel/hostlink.cpp`、`kernel/iokit.cpp`），全是

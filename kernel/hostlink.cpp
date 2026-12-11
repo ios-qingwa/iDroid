@@ -262,7 +262,7 @@ void* serve_client(void* arg) {
   while (true) {
     uint32_t hdr[4] = {};
     pthread_mutex_lock(&g_lock);
-        while (!client.gone && g_changes == seen && sent_power == g_power && !sensor_changed())
+    while (!client.gone && g_changes == seen && sent_power == g_power && !sensor_changed())
       pthread_cond_wait(&g_cond, &g_lock);
     bool gone = client.gone;
     bool power_changed = !gone && sent_power != g_power;

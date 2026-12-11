@@ -50,8 +50,8 @@ final class Kernel {
         if (process != null && process.isAlive()) return State.RUNNING;
         panelPort = savedPort(c);  // of a system an earlier app process booted
         if (panelAnswers()) return State.RUNNING;
-            synchronized (bootLock) {
-                killAll();  // what is left of a boot that no longer serves the panel
+        synchronized (bootLock) {
+            killAll();  // what is left of a boot that no longer serves the panel
             ++generation;  // a watcher of the last boot's end belongs to that one, not this
         }
         File home = home(c);

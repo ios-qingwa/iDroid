@@ -268,11 +268,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     /**
-     * The rects the system's gestures do not get: the middle of the left and right edges
-     * (Android's per-edge cap) for the system's Back gesture, and the band at the bottom for
-     * the swipe up that is iOS's Home. One list for both, and the same one on the window's
-     * decor view (MainActivity.excludeBottom): the two views would otherwise take turns
-     * setting it, and only the last one would count.
+     * The rects the system's gestures do not get: the middle of the left edge (Android's
+     * per-edge cap) for the system's Back gesture, and the band at the bottom for the
+     * swipe up that is iOS's Home. The right edge is the system's since the upstream's
+     * v0.5 (a back from it is iOS's Home, #281), so it is not excluded here. One list for
+     * both, and the same one on the window's decor view (MainActivity.excludeBottom): the
+     * two views would otherwise take turns setting it, and only the last one would count.
      */
     @android.annotation.TargetApi(29)
     java.util.List<android.graphics.Rect> exclusionRects() {
