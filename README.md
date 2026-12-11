@@ -399,6 +399,29 @@ guest 里的 iOS 要能读本机的状态，靠的是两段：
 
 顺带把 `Reader` 的读加了边界检查：字典不是按预期的样子来时，不能读过头。
 
+**这一版（`708afbe` 起）把上面第 1~3 步整个退回去了，屏幕回到官方的样子。**
+
+用户实测：**每次打开 iDroid，屏幕都是暗的**。这条链就是原因：guest 写的亮度被换算成
+千分比，宿主把它设成**窗口级**的 `screenBrightness`
+（`WindowManager.LayoutParams.screenBrightness`），而 guest 刚起来时说的那个亮度
+并不是手机自己的亮度——于是每次打开都暗。
+
+退掉的东西：
+
+| 退掉 | 在哪 |
+| --- | --- |
+| `AppleARMBacklight` 服务（连 `IODisplayParameters`、面板自己的数、标定表） | `kernel/iokit.cpp` 的 `add_backlight_service()` |
+| 读 guest 写的亮度（`brightness` / `backlight-level` / `brightness-nits` / `IOMFBBrightnessLevel`）和它的换算 | 同文件的 `brightness_of()`、`take_properties()`、`panel_max_nits()` |
+| 面板链路上的 `IDBR` 记录（千分比） | `kernel/hostlink.cpp`（`kBrightnessMagic`）、`kernel/hostlink.h` |
+| App 把窗口亮度设成 iOS 说的那个值 | `app/.../PanelLink.java`（`onBrightness`）、`app/.../PanelView.java`（`screenBrightness`） |
+
+`set_properties` 也回到官方的样子：只回一个 0，不读 guest 写了什么。
+
+**现在的行为和官方 v0.4 一样**：屏幕的光是 Android 的亮度，iOS 的亮度滑块**不再动**这块屏
+（要让滑块动，先得把「guest 说的亮度」和「手机的亮度」分清楚，那是另一件事）。
+量它的尺子没丢：设备树的 `backlight` / `core-brightness` 节点还在注册表里，
+`note_wanted()` 还在记 guest 问过而没有的属性名，将来要重做这件事时读的是同一份日志。
+
 ### 2g-3. 0.3-37 把 iOS 弄崩了：根因和修法
 
 **现象**（用户 2026-12-11 09:39 的日志，0.3-37）：iOS 起不来。`ikernel.log` 里
@@ -579,6 +602,27 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 | `43c0b38` (#147) | `setattrlist`／`fsetattrlist`／`setattrlistat` | 直接带过来 |
 | `6a5c6c1` (#303) | CI 的 PR 评审提示词 | 直接带过来（我们不用上游的 CI） |
 
+第三批（官方 **v0.4**：上游 `6a5c6c1` 之后的 **12 个提交**）带过来 **8 个**，没带 4 个：
+
+| 上游提交 | 带来什么 | 本 fork 的处理 |
+| --- | --- | --- |
+| `c49ed00` (#301) | Darwin 27 的 `pipe2`(148) 和 `dup3`(149) 两个系统调用 | 直接带过来 |
+| `96f106b` (#313) | 内置显示屏认作主显示屏（`IOMobileFramebufferIsMainDisplay`） | 直接带过来 |
+| `77408da` (#229) | 被拒绝的 IOSurface 和 GPU 管线不用 `--log` 也要记下来 | 直接带过来（GPU host 的源码跟上了；包里的 `libgpuhost.so` 仍是官方 v0.3 的） |
+| `9861659` (#321) | guest 音频驱动加上音量设置要用的头文件 | **没带**：那个源文件本 fork 没有（guest 的驱动用官方 v0.3 的二进制），带进来无处可去 |
+| `57ef88b` (#329) | CI：包里留着的 GPU 库保持新鲜，main 的运行留缓存 | 直接带过来 |
+| `b3ab055` (#146) | 半透明圆角卡片的取帧测试 | 直接带过来（测试要 Mac 才跑得了） |
+| `35aa1b3` (#332) | 在 EL0 上模拟计数器读（拿它给帧打时间的游戏用） | 直接带过来 |
+| `fb53969` (#325) | 一次启动结束的时候**说清楚为什么**：从 `ikernel.log` 的末尾拿原因（guest 进程和它的信号、launchd 的退出状态），显示在屏幕上 | 带过来，但**去掉了 watch 和相机的部分**（那两个提交本 fork 没带，见下），只留「启动失败原因」这一条链：内核侧 `Kernel.why()` / `Kernel.ended()` / `Kernel.generation()` 干净地合进来了，App 侧的失败画面（`showFailure` / `clearFailure` / `drawFailure`）也是 |
+| `55c51e9` (#336) | 安装器：Info.plist 的两种格式都认，说得出为什么读不了 | 带过来（源码；包里的 `idroid-installd` 仍是官方 v0.3 的） |
+| `7e59fc3` (#205) | 传感器：加速度、陀螺仪、磁力仪，设备运动与**屏幕旋转**来自 Android 的传感器 | **没带**：要 Go 重编 fwprep——注册表里要有那些 HID 传感器服务，还要重新启用 `locationd`。本 fork 不重编 fwprep（见下），这条链的根上那截接不上 |
+| `6aa60bc` (#291) | 手机音量跟着 iOS 走 | **没带**：读和设音量的地方在 guest 的音频驱动里，那个驱动要用 iOS SDK 编（要 Mac），本 fork 用的是官方 v0.3 的二进制 |
+| `73a2caa` (#250) | watchOS：在 App 里当第二个设备启动 Apple Watch 的固件（实验） | **没带**：同样要 Go 重编 fwprep（设备表、identity 文件、`fwprep install -device`），而且它是把 App 的结构整个改掉的实验 |
+
+**第三批没带的四个，理由和前面一样：要重建本 fork 不重建的东西。** `7e59fc3` 和 `73a2caa`
+要 Go 重编 fwprep，`6aa60bc` 要用 iOS SDK 重编 guest 的音频驱动，`9861659` 改的是
+本 fork 根本没有的那个源文件。
+
 **没带的三个，原因是同一个：它们要重建本 fork 不重建的东西。**
 
 - `905be2f`（Mali 硬渲染）：要 Rust 重编 GPU 二进制才生效，而本 fork 的 GPU 组件取自官方
@@ -655,18 +699,21 @@ upstream/          官方 v0.3 APK 放这里（构建时取它的 GPU 组件、�
 ```
 kernel/resolv.cpp                      新增：把手机的 DNS 服务器写进 guest 的 resolv.conf
 kernel/resolv.h                        新增：接口声明
-kernel/main.cpp                        启动时写 resolv.conf
-kernel/iokit.cpp                       内核补出 AppleSmartBattery 节点；补出 AppleARMBacklight（背光服务，带
-                                       IODisplayParameters 和面板自己的校准数据）；把 guest 写来的属性按
+kernel/main.cpp                        启动时写 resolv.conf；WiFi 接口的类型和标志（--wifi-if-type/--wifi-if-flags）
+kernel/iokit.cpp                       内核补出 AppleSmartBattery 节点；补出 IO80211Interface（WiFi 接口节点，
+                                       带 SSID_STR / SSID / RSSI）；把 guest 写来的属性按
                                        Apple 的 plist XML 解析；记下 guest 问过而没有的属性名
-kernel/mig.cpp, kernel/mig.h           MIG 消息里的 OOL 描述符（guest 写来的亮度字典就在里面）
+kernel/netif.h                         新增：WiFi 接口的类型和标志（类型是 Apple 的 nw_interface_type_t）
+kernel/bsd_net.cpp                     NECP 的接口列表：en0 的类型（WiFi）和标志（up、running）
+kernel/mig.cpp, kernel/mig.h           MIG 消息里的 OOL 描述符（官方那边直接跳过，我们记下它指向哪里）
 kernel/battery.h, kernel/battery.cpp   电池链：首发读数的窗口、手机的其它状态
-kernel/hostlink.h, kernel/hostlink.cpp 电池链的记录格式（40 → 128 字节）；把背光亮度转给宿主
+kernel/hostlink.h, kernel/hostlink.cpp 电池链的记录格式（40 → 128 字节）
 CMakeLists.txt                         加入 resolv.cpp
 app/src/.../MainActivity.java          excludeBottom() 手势排除区（按 dp）；自己把系统栏藏起来并守住
 app/src/.../PanelView.java             把 Home 滑动转交 iOS；画面按设置铺满屏幕
 app/src/.../PanelFit.java              新增：画面填充方式（拉伸/裁切/适应）
-app/src/.../BatteryLink.java           把手机的电量、WiFi、蓝牙、亮度、运营商一起发给内核
+app/src/.../BatteryLink.java           把手机的电量、WiFi、蓝牙、亮度、运营商一起发给内核；
+                                       WiFi 的名字用 root 读（Android 对没定位权限的 App 隐藏它）
 app/src/.../SettingsActivity.java      设置页：填充方式、装 IPA、SwiftUI GPU 开关、重启 iOS
 app/src/.../Installer.java             安装单个 IPA 的入口；加密的包用对话框说清楚
 app/src/.../MachO.java                 新增：读 Mach-O 的加密标志（哪个可执行文件被加密）
@@ -793,8 +840,9 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
   bluetooth 2, brightness 7%, signal -1 of 4, carrier "中国移动"`
 - ⏳ **系统栏**：App 自己藏着（滑出来 0.25 秒后自己回去），但**从边缘滑一下被系统叫出来
   拦不住**——那是系统的手势，`policy_control` 那条隐藏开关这台手机不认，所以这条到此为止
-- ⏳ **亮度待实测**：0.3-38 把 `AppleARMBacklight` 服务补齐了（`IODisplayParameters`、
-  面板自己的数、guest 写的值也接住了），滑块到底动不动等真机
+- ↩️ **亮度已回退到官方**：0.3-38 那套 `AppleARMBacklight` 服务把 guest 的亮度设成窗口级的
+  `screenBrightness`，屏幕每次打开都是暗的。这一版把那套整个退掉了（见 2g-2），
+  屏幕的光现在是 Android 的亮度，iOS 的滑块不再动它
 - ⏳ **WiFi：这一版补上了接口本身**（`IO80211Interface` 节点 + NECP 里 WiFi 的类型和
   「up」的标志 + 手机真实的名字），见 2g-5。**状态栏的图标能不能亮还要看日志**
 - ⏳ **蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
