@@ -503,6 +503,7 @@ bool watched(const std::string& name) {
                                  "als",           "dcp",             "dcp0-expert",
                                  "dcp-control",   "grimaldi",        "grimaldi-control",
                                  "bluetooth",     "mapper-apcie2-wlan", "mapper-apcie2-bt",
+                                 "wlan",
                                  "display-eeprom"};
   for (const char* n : kNames)
     if (name == n) return true;
@@ -743,18 +744,25 @@ void read_wifi(Value& props) {
 
 // The device tree's wlan node, and the controllers the guest's radio frameworks look for.
 //
-// The firmware's preparation drops that node (tools/fwprep/registry.go): with it launchd
-// loads wifid, which then never gets as far as serving its clients, and they wait for it
-// forever; without it the lookups fail at once. So the guest has no wireless stack at all:
-// its frameworks find no controller, and the settings' Wi-Fi switch has nothing to talk to.
+// The radios.
 //
-// What Apple's frameworks call that controller is Apple's own name, and it is not known
-// here. The app reads it out of the guest's own frameworks (the strings of Apple80211 and
-// of the Bluetooth one) and writes it beside the root, in the app's own directory
-// (wireless.txt, main.cpp), which it can write without the root's help: a line per
-// controller, its kind (wifi or bluetooth) and the name the frameworks look it up by.
-// This publishes a controller under each of those names, puts the device tree's node
-// back, and writes down what the guest does with them.
+// The guest's frameworks look the radios up by their name in the registry, not by their
+// class. That is measured, not guessed: the log of a real run (the 0.4-4 package on a
+// Xiaomi 15 Pro) has "IONameMatch: wlan" 18 times, "IONameMatch: centauri" 18 times,
+// "IONameMatch: bluetooth" 24 times and "IONameMatch: marconi-bt" 24 times. The 0.4-4
+// package published a controller under a class name, read out of the guest's frameworks,
+// and the guest never found it: its lookups are by name.
+//
+// So the radios are published under the names the guest uses: "wlan" for the Wi-Fi and
+// "bluetooth" for the Bluetooth, with the other name of each as an alias. What the
+// frameworks call the class of a radio is Apple's own; the app reads it out of the
+// guest's own frameworks (wireless.txt, main.cpp) and it is the class here.
+//
+// The firmware's preparation drops the device tree's "wlan" node (tools/fwprep/registry.go):
+// with it launchd loads wifid, which then never gets as far as serving its clients, and
+// they wait for it forever; without it the lookups fail at once. So the guest has no
+// wireless stack at all: its frameworks find no controller, and the settings' Wi-Fi
+// switch has nothing to talk to. The node is made again here, with a controller on it.
 //
 // What is published of the phone's own state is what a device with the hardware would
 // have: whether the radio is on, the network's name, its signal, the Bluetooth's address.
@@ -762,90 +770,114 @@ void read_wifi(Value& props) {
 // found is written down (note_wanted), so that the next names are measured, not guessed.
 std::vector<std::string> wireless_lines();
 
+// The names of the radios, as the guest's frameworks look them up.
+const char* const kWifiName = "wlan";
+const char* const kWifiAlias = "centauri";
+const char* const kBluetoothName = "bluetooth";
+const char* const kBluetoothAlias = "marconi-bt";
+
+// The node of each radio, and what the guest set its power to (-1: it has not said).
+int g_wireless_wifi = -1;
+int g_wireless_bt = -1;
+int g_wireless_power[2] = {-1, -1};
+
+// The node of that name, or none.
+int node_named(const std::string& name) {
+  for (size_t i = 0; i < g_nodes.size(); ++i)
+    if (g_nodes[i].name == name) return static_cast<int>(i);
+  return -1;
+}
+
+// The properties of a radio: what the frameworks read of it, and the other name they
+// look it up by.
+void wireless_props(Node& n, const std::string& cls, const std::string& kind, bool device_tree) {
+  if (n.props.t != Value::kDict) {
+    n.props.t = Value::kDict;
+    n.props.dict.clear();
+  }
+  auto data = [](const std::string& s) {
+    Value v;
+    v.t = Value::kData;
+    v.s = s;
+    return v;
+  };
+  set_prop(n.props, "IOClass", str_value(cls.c_str()));
+  set_prop(n.props, "IOProviderClass", str_value("IOService"));
+  set_prop(n.props, "IOMatchCategory", str_value(cls.c_str()));
+  set_prop(n.props, "IOUserClientClass", str_value(cls.c_str()));
+  set_prop(n.props, "PowerState", num_value(0));
+  const char* alias = kind == "wifi" ? kWifiAlias : kBluetoothAlias;
+  set_prop(n.props, "IONameAliases", data(std::string(alias) + '\0'));
+  if (device_tree) return;  // the device tree's own words are its own
+  set_prop(n.props, "name", data(n.name + '\0'));
+  set_prop(n.props, "device_type", data(n.name + '\0'));
+  if (kind == "wifi")
+    set_prop(n.props, "compatible", data(std::string("wlan,n8\0wifi,n8\0apple,wlan\0", 27)));
+}
+
 void add_wireless() {
   if (!g_wireless_on) return;
-  int resources = -1, dt = g_dt_root;
+  const int dt = g_dt_root;
+  if (dt < 0) return;
   uint64_t top = 0;
-  for (size_t i = 0; i < g_nodes.size(); ++i) {
-    if (resources < 0 && g_nodes[i].cls == "IOResources") resources = static_cast<int>(i);
-    if (g_nodes[i].id > top) top = g_nodes[i].id;
-  }
-  if (resources < 0 || dt < 0) return;
-
-  // The device tree's wlan node, which the preparation dropped. The tree's own words: the
-  // name, and the compatibility of the chip. Which compatibility it has is Apple's own;
-  // the ones that are likely are here, so that a lookup by any of them finds the node.
-  //
-  // It goes with a controller, and only with one: with the node and no controller, the
-  // guest's wifid starts, finds no chip and its clients wait for it forever (which is why
-  // the preparation drops the node in the first place). With a controller to find, the
-  // guest's radio stack has something to talk to.
-  const std::vector<std::string> lines = wireless_lines();
-  if (lines.empty()) {
-    logf("ikernel: IOKit registry: no radio controller was found for the guest");
-    return;
-  }
-  bool have_wlan = false;
   for (size_t i = 0; i < g_nodes.size(); ++i)
-    if (g_nodes[i].name == "wlan") have_wlan = true;
-  if (!have_wlan) {
+    if (g_nodes[i].id > top) top = g_nodes[i].id;
+
+  // The class of each radio, as the app found it in the guest's own frameworks.
+  std::string wifi_class, bt_class;
+  for (const std::string& line : wireless_lines()) {
+    size_t space = line.find(' ');
+    if (space == std::string::npos) continue;
+    const std::string kind = line.substr(0, space), cls = line.substr(space + 1);
+    if (cls.empty() || cls.size() > 64) continue;
+    if (kind == "wifi" && wifi_class.empty()) wifi_class = cls;
+    if (kind == "bluetooth" && bt_class.empty()) bt_class = cls;
+  }
+  if (wifi_class.empty()) wifi_class = "Apple80211Controller";
+  if (bt_class.empty()) bt_class = "AppleBluetoothController";
+
+  // The Wi-Fi radio: the service the guest looks up by the name "wlan". The device
+  // tree's own node of that name was dropped when the firmware was prepared, so it is
+  // made again here, with the controller's properties on it.
+  int wifi = node_named(kWifiName);
+  if (wifi < 0) {
     Node n;
-    n.name = "wlan";
-    n.cls = "IOService";
-    n.chain = {"IOService", "IORegistryEntry", "OSObject"};
+    n.name = kWifiName;
+    n.cls = wifi_class;
+    n.chain = {wifi_class, "IOService", "IORegistryEntry", "OSObject"};
     n.id = ++top;
-    n.planes = 2;
-    n.props.t = Value::kDict;
-    Value name;
-    name.t = Value::kData;
-    name.s = std::string("wlan\0", 5);
-    Value compatible;
-    compatible.t = Value::kData;
-    compatible.s = std::string("wlan,n8\0wifi,n8\0apple,wlan\0", 27);
-    Value type;
-    type.t = Value::kData;
-    type.s = std::string("wlan\0", 5);
-    n.props.dict = {{"name", std::move(name)},
-                    {"compatible", std::move(compatible)},
-                    {"device_type", std::move(type)}};
+    n.planes = 1;
     n.parent = dt;
     g_nodes[dt].children.push_back(static_cast<int>(g_nodes.size()));
     g_nodes.push_back(std::move(n));
-    logf("ikernel: IOKit registry: the device tree's wlan node is added");
+    wifi = static_cast<int>(g_nodes.size()) - 1;
+    logf("ikernel: IOKit registry: the wifi radio is added (%s)", wifi_class.c_str());
   }
+  wireless_props(g_nodes[wifi], wifi_class, "wifi", false);
+  g_wireless.push_back(wifi);
+  g_wireless_kind.push_back("wifi");
+  g_wireless_wifi = wifi;
 
-  // The controllers, as the app found their names in the guest's frameworks.
-  for (const std::string& line : lines) {
-    size_t space = line.find(' ');
-    if (space == std::string::npos) continue;
-    const std::string kind = line.substr(0, space);
-    const std::string cls = line.substr(space + 1);
-    if (cls.empty() || cls.size() > 64) continue;
-    bool have = false;
-    for (size_t i = 0; i < g_nodes.size(); ++i)
-      if (conforms(g_nodes[i], cls)) have = true;
-    if (have) continue;
+  // The Bluetooth radio: the device tree's own "bluetooth" node, which the guest
+  // already finds (its log: "IONameMatch: bluetooth -> 1"), made a controller.
+  int bt = node_named(kBluetoothName);
+  if (bt < 0) {
     Node n;
-    n.name = cls;
-    n.cls = cls;
-    n.chain = {cls, "IOService", "IORegistryEntry", "OSObject"};
+    n.name = kBluetoothName;
+    n.cls = bt_class;
+    n.chain = {bt_class, "IOService", "IORegistryEntry", "OSObject"};
     n.id = ++top;
-    n.planes = 1;
-    n.props.t = Value::kDict;
-    n.props.dict = {{"IOClass", str_value(cls.c_str())},
-                    {"IOProviderClass", str_value("IOResources")},
-                    {"IOMatchCategory", str_value(cls.c_str())},
-                    {"IOUserClientClass", str_value(cls.c_str())},
-                    {"PowerState", num_value(0)},
-                    {"SSID_STR", str_value("")},
-                    {"RSSI", num_value(0, 32)}};
-    n.parent = resources;
-    g_nodes[resources].children.push_back(static_cast<int>(g_nodes.size()));
+    n.planes = 2;
+    n.parent = dt;
+    g_nodes[dt].children.push_back(static_cast<int>(g_nodes.size()));
     g_nodes.push_back(std::move(n));
-    g_wireless.push_back(static_cast<int>(g_nodes.size()) - 1);
-    g_wireless_kind.push_back(kind);
-    logf("ikernel: IOKit registry: the %s controller is added (%s)", kind.c_str(), cls.c_str());
+    bt = static_cast<int>(g_nodes.size()) - 1;
+    logf("ikernel: IOKit registry: the bluetooth radio is added (%s)", bt_class.c_str());
   }
+  wireless_props(g_nodes[bt], bt_class, "bluetooth", g_nodes[bt].planes == 2);
+  g_wireless.push_back(bt);
+  g_wireless_kind.push_back("bluetooth");
+  g_wireless_bt = bt;
 }
 
 // The controllers the app found in the guest's frameworks, one per line: the kind (wifi or
@@ -876,14 +908,20 @@ std::vector<std::string> wireless_lines() {
 // The phone's own radio state, as the controller's properties say it: whether the radio
 // is on, the network's name and its signal, the Bluetooth's address.
 void read_wireless(Value& props, const std::string& kind) {
-  battery::Report r;
-  int64_t full;
-  if (!battery::current(&r, &full)) return;
-  if (kind == "bluetooth") {
-    set_prop(props, "PowerState", num_value(r.bluetooth == 1 ? 1 : 0));
-    return;
-  }
-  set_prop(props, "PowerState", num_value(r.wifi == 1 ? 1 : 0));
+  battery::Report r{};
+  int64_t full = 0;
+  const bool have_report = battery::current(&r, &full);
+  // The radio's power: what the guest set it to, or the phone's own state when the
+  // guest has not said. What the guest sets is kept, so that its switch stays where
+  // it was put (before, the state was the phone's and the guest's own switch went
+  // back to off every time its page was left and opened again).
+  const int index = kind == "bluetooth" ? 1 : 0;
+  int power = g_wireless_power[index];
+  if (power < 0)
+    power = have_report ? (kind == "bluetooth" ? (r.bluetooth == 1 ? 1 : 0) : (r.wifi == 1 ? 1 : 0)) : 0;
+  set_prop(props, "PowerState", num_value(power));
+  if (kind == "bluetooth") return;
+  if (!have_report) return;
   set_prop(props, "SSID_STR", str_value(r.ssid));
   Value data;
   data.t = Value::kData;
@@ -891,6 +929,269 @@ void read_wireless(Value& props, const std::string& kind) {
   set_prop(props, "SSID", std::move(data));
   set_prop(props, "RSSI",
            num_value(static_cast<uint32_t>(static_cast<int32_t>(r.wifi_rssi)), 32));
+}
+
+// ---- the radios' requests ----
+
+// Apple's radio requests. The numbers are Apple's own: they are in the SDK's
+// apple80211_ioctl.h, which the itlwm driver (Intel's chips on a Mac) implements as they
+// are. They are written down here so that the log says what the guest asked for; the
+// code is this project's own.
+enum {
+  kAppleSsid = 1,
+  kAppleScanReq = 10,
+  kAppleScanResult = 11,
+  kAppleCardCapabilities = 12,
+  kAppleState = 13,
+  kAppleRssi = 16,
+  kAppleNoise = 17,
+  kApplePower = 19,
+  kAppleStatusDevName = 23,
+  kAppleSupportedChannels = 27,
+  kAppleCurrentNetwork = 103,
+  kAppleBtPower = 104,
+};
+
+const char* apple_request_name(uint32_t req) {
+  switch (req) {
+    case kAppleSsid: return "SSID";
+    case kAppleScanReq: return "SCAN_REQ";
+    case kAppleScanResult: return "SCAN_RESULT";
+    case kAppleCardCapabilities: return "CARD_CAPABILITIES";
+    case kAppleState: return "STATE";
+    case kAppleRssi: return "RSSI";
+    case kAppleNoise: return "NOISE";
+    case kApplePower: return "POWER";
+    case kAppleStatusDevName: return "STATUS_DEV_NAME";
+    case kAppleSupportedChannels: return "SUPPORTED_CHANNELS";
+    case kAppleCurrentNetwork: return "CURRENT_NETWORK";
+    case kAppleBtPower: return "BT_POWER";
+    default: return nullptr;
+  }
+}
+
+// Is that node one of the radios?
+bool is_wireless(int node) {
+  for (size_t k = 0; k < g_wireless.size(); ++k)
+    if (g_wireless[k] == node) return true;
+  return false;
+}
+
+// A network near the phone, as the app wrote it (networks.txt, beside the root): the
+// name, the address, the signal and the channel.
+struct Network {
+  std::string ssid, bssid;
+  int rssi = 0;
+  int channel = 0;
+};
+
+std::vector<Network> networks_near() {
+  std::vector<Network> out;
+  if (g_wireless_file.empty()) return out;
+  std::string path = g_wireless_file;
+  const size_t slash = path.find_last_of('/');
+  path = slash == std::string::npos ? std::string("networks.txt")
+                                    : path.substr(0, slash + 1) + "networks.txt";
+  int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return out;
+  char buf[16384];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return out;
+  buf[n] = 0;
+  std::string all(buf, static_cast<size_t>(n));
+  size_t start = 0;
+  while (start < all.size()) {
+    size_t end = all.find('\n', start);
+    if (end == std::string::npos) end = all.size();
+    const std::string line = all.substr(start, end - start);
+    start = end + 1;
+    const size_t p1 = line.find('|');
+    if (p1 == std::string::npos) continue;
+    const size_t p2 = line.find('|', p1 + 1);
+    if (p2 == std::string::npos) continue;
+    const size_t p3 = line.find('|', p2 + 1);
+    if (p3 == std::string::npos) continue;
+    Network net;
+    net.ssid = line.substr(0, p1);
+    net.bssid = line.substr(p1 + 1, p2 - p1 - 1);
+    net.rssi = atoi(line.substr(p2 + 1, p3 - p2 - 1).c_str());
+    net.channel = atoi(line.substr(p3 + 1).c_str());
+    if (!net.ssid.empty()) out.push_back(net);
+  }
+  return out;
+}
+
+// A request of a radio. The guest's frameworks ask the driver with Apple's own
+// requests: the number says what, the value says with what. What they ask, and what
+// they are answered, is written down: what the guest asks is the only way to know
+// what it wants.
+bool wireless_method(int node, uint32_t selector, const std::vector<uint64_t>& scalars,
+                     const std::string& inband, std::vector<uint8_t>& body,
+                     std::vector<uint64_t>& oscal, uint32_t scalar_out) {
+  (void)oscal;
+  (void)scalar_out;
+  const bool wifi = node == g_wireless_wifi;
+  const int index = wifi ? 0 : 1;
+  // Where the request's number is: the selector (the newer way), or the request's own
+  // structure (the SDK's apple80211req: the interface's name at 0, the type at 0x10,
+  // the value at 0x14).
+  uint32_t req = 0;
+  std::string where;
+  if (apple_request_name(selector)) {
+    req = selector;
+    where = "the selector";
+  }
+  if (!req && inband.size() >= 0x18) {
+    uint32_t t;
+    memcpy(&t, inband.data() + 0x10, 4);
+    if (apple_request_name(t)) {
+      req = t;
+      where = "the request's type";
+    }
+  }
+  if (!req && inband.size() >= 8) {
+    uint32_t t;
+    memcpy(&t, inband.data(), 4);
+    if (apple_request_name(t)) {
+      req = t;
+      where = "the head of the input";
+    }
+  }
+  int64_t value = 0;
+  if (inband.size() >= 0x18) {
+    int32_t v;
+    memcpy(&v, inband.data() + 0x14, 4);
+    value = v;
+  } else if (!scalars.empty()) {
+    value = static_cast<int64_t>(scalars[0]);
+  }
+  {
+    std::string hex;
+    for (size_t k = 0; k < inband.size() && k < 48; ++k) {
+      char h[4];
+      snprintf(h, sizeof h, "%02x", static_cast<unsigned char>(inband[k]));
+      hex += h;
+    }
+    logf("ikernel: IOKit radio: the %s radio is asked %s (%u)%s%s, the selector %u, the value %lld, "
+         "in %zu bytes %s",
+         wifi ? "wifi" : "bluetooth", req ? apple_request_name(req) : "something", req,
+         where.empty() ? "" : " in ", where.c_str(), selector, (long long)value, inband.size(),
+         hex.c_str());
+  }
+  if (!req) return false;  // not one of Apple's: there is nothing to answer
+
+  battery::Report report{};
+  int64_t full = 0;
+  const bool have_report = battery::current(&report, &full);
+  const int phone_power = have_report ? (wifi ? (report.wifi == 1 ? 1 : 0) : (report.bluetooth == 1 ? 1 : 0)) : 0;
+  int power = g_wireless_power[index];
+  if (power < 0) power = phone_power;
+  // The answer: the body of the reply, which the caller gives room for.
+  auto answer = [&](const void* data, size_t size) {
+    body.assign(reinterpret_cast<const uint8_t*>(data),
+                reinterpret_cast<const uint8_t*>(data) + size);
+    return true;
+  };
+
+  switch (req) {
+    case kApplePower:
+    case kAppleBtPower: {
+      // What the guest sets: 0 off, 1 on (2 is tx only and 3 rx only: on as well).
+      const int which = req == kAppleBtPower ? 1 : index;
+      if (value >= 0 && value <= 3) g_wireless_power[which] = value == 0 ? 0 : 1;
+      const int state = g_wireless_power[which] >= 0 ? g_wireless_power[which] : phone_power;
+      // version, the number of the radios, and the power of each of them.
+      uint32_t data[6] = {1, 1, static_cast<uint32_t>(state), 0, 0, 0};
+      return answer(data, sizeof data);
+    }
+    case kAppleState: {
+      // 0 is init, 4 is run: the phone is on a network, so the radio is on one.
+      uint32_t data[2] = {1, static_cast<uint32_t>(power ? 4 : 0)};
+      return answer(data, sizeof data);
+    }
+    case kAppleRssi:
+    case kAppleNoise: {
+      // version, the number of the radios, the unit, the signal of each of them, the
+      // signal of all of them, the same for the other band, and all of that again.
+      uint32_t data[13] = {};
+      data[0] = 1;
+      data[1] = 1;
+      const int32_t signal = req == kAppleRssi ? (have_report ? report.wifi_rssi : -95) : -95;
+      data[3] = static_cast<uint32_t>(signal);
+      data[7] = static_cast<uint32_t>(signal);
+      return answer(data, sizeof data);
+    }
+    case kAppleCardCapabilities: {
+      // version, and a byte of flags for every eight capabilities: what the card can
+      // do. A card of a phone: no WEP, AES and WPA2, the short slot time, the short
+      // preamble, the WME and the short guard intervals.
+      uint8_t data[18] = {};
+      data[0] = 1;
+      data[4] = (1 << 2) | (1 << 3);    // AES, AES CCM
+      data[5] = (1 << 1) | (1 << 2) | (1 << 5) | (1 << 6) | (1 << 7);
+      data[6] = (1 << 1) | (1 << 2) | (1 << 3);
+      return answer(data, sizeof data);
+    }
+    case kAppleStatusDevName: {
+      // version, and the name of the interface.
+      uint8_t data[40] = {};
+      data[0] = 1;
+      memcpy(data + 4, "en0", 4);
+      return answer(data, sizeof data);
+    }
+    case kAppleScanReq: {
+      // A scan is asked for: the phone's own list is the answer, and the app writes it.
+      logf("ikernel: IOKit radio: the scan is asked for");
+      return true;
+    }
+    case kAppleScanResult: {
+      // One network at a time, as many as the caller asks for: the number of the
+      // network is the value of the request.
+      const std::vector<Network> near = networks_near();
+      const size_t index2 = value > 0 ? static_cast<size_t>(value) : 0;
+      // The result, in Apple's own shape: the version, the channel, the signal, the
+      // address, the rates, the name, and the elements of the beacon.
+      std::vector<uint8_t> result(0x8c + 1024, 0);
+      auto put32 = [&](size_t at, uint32_t v) { memcpy(result.data() + at, &v, 4); };
+      auto put16 = [&](size_t at, uint16_t v) { memcpy(result.data() + at, &v, 2); };
+      put32(0, 1);
+      put32(4, 1);
+      if (index2 < near.size()) {
+        const Network& net = near[index2];
+        put32(8, static_cast<uint32_t>(net.channel));
+        put16(0x12, static_cast<uint16_t>(-95));  // the noise
+        put16(0x16, static_cast<uint16_t>(net.rssi));
+        put16(0x18, 100);                        // the interval of the beacons
+        const size_t ssid_len = std::min<size_t>(net.ssid.size(), 32);
+        result[0x60] = static_cast<uint8_t>(ssid_len);
+        memcpy(result.data() + 0x61, net.ssid.data(), ssid_len);
+        // The address, as the six bytes it is written in: the digits of the name, two
+        // of them for every byte.
+        auto digit = [](char c) {
+          if (c >= '0' && c <= '9') return c - '0';
+          if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+          if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+          return -1;
+        };
+        std::string digits;
+        for (char c : net.bssid) {
+          const int d = digit(c);
+          if (d >= 0) digits.push_back(c);
+        }
+        for (size_t k = 0; k + 1 < digits.size() && k < 6; k += 2) {
+          const int hi = digit(digits[k]), lo = digit(digits[k + 1]);
+          if (hi < 0 || lo < 0) continue;
+          result[0x1c + k / 2] = static_cast<uint8_t>(hi * 16 + lo);
+        }
+      }
+      body = std::move(result);
+      logf("ikernel: IOKit radio: the network %zu of %zu is given", index2, near.size());
+      return true;
+    }
+    default:
+      return false;  // not answered yet: what it asks is in the log
+  }
 }
 
 // The battery's gauge, as fwprep's batteryService() writes it (tools/fwprep/registry.go):
@@ -1162,6 +1463,17 @@ bool name_matches(const Node& n, const std::string& want) {
     std::string s = nm->s;
     while (!s.empty() && s.back() == 0) s.pop_back();
     if (s == want) return true;
+  }
+  // The other name of a radio: the frameworks look it up by that one too (the Wi-Fi is
+  // "wlan" and "centauri", the Bluetooth "bluetooth" and "marconi-bt").
+  if (const Value* al = n.props.get("IONameAliases")) {
+    const std::string& s = al->s;
+    for (size_t p = 0; p < s.size();) {
+      size_t e = s.find('\0', p);
+      if (e == std::string::npos) e = s.size();
+      if (s.compare(p, e - p, want) == 0) return true;
+      p = e + 1;
+    }
   }
   return false;
 }
@@ -2721,6 +3033,30 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         // SWSystemActivityAssertion (BKBootUIPresenter, BacklightServices) to
         // hang waiting for the next wake instead of activating immediately.
         oscal[0] = 1;
+      } else if (is_wireless(cn.node)) {
+        // The radios: the guest's own requests, answered with the phone's state. The
+        // answer goes where the caller wants it: in the reply itself, or in the buffer
+        // it gave for a reply that is too big to go in the message.
+        std::vector<uint8_t> body;
+        if (!wireless_method(cn.node, selector, scalars, inband, body, oscal, scalar_out)) {
+          out.ret = kIOReturnUnsupported;
+          return true;
+        }
+        if (!body.empty()) {
+          if (ool_addr && ool_out) {
+            if (body.size() > ool_out || !vm::range_in_guest(ool_addr, body.size())) {
+              out.ret = kIOReturnBadArgument;
+              return true;
+            }
+            memcpy(reinterpret_cast<void*>(ool_addr), body.data(), body.size());
+            ool_written = body.size();
+            inband_out = 0;
+          } else {
+            const size_t n = std::min<size_t>(body.size(), inband_out);
+            memcpy(obytes.data(), body.data(), n);
+            inband_out = static_cast<uint32_t>(n);
+          }
+        }
       } else if (conforms(g_nodes[cn.node], "IOHIDEventService")) {
         // IOHIDEventServiceUserClient: 0 open(options), 1 close. Nothing here answers
         // copyEvent or takes element values.

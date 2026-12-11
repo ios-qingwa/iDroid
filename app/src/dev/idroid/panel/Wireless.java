@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The phone's radios, and the guest's wireless frameworks.
@@ -42,6 +43,8 @@ final class Wireless {
     private static final int MAX_CONTROLLERS = 16;
     /** How much of a framework is read: the names of the controllers are in its strings. */
     private static final long MAX_SCAN = 16L << 20;
+    /** Whether the thread that watches the networks near the phone is already running. */
+    private static final AtomicBoolean watching = new AtomicBoolean(false);
 
     private Wireless() {}
 
@@ -126,7 +129,11 @@ final class Wireless {
                 if (kind == null) continue;
                 File binary = binary(f);
                 if (binary == null) continue;
-                out.add(new String[] {kind, new File(root, binary.getPath()).getPath()});
+                // The path is the binary's own: it is already under the root, and making
+                // it absolute again would put it under the root twice, where there is
+                // nothing to read (that is what the 0.4-4 package did: the scan read
+                // nothing and no controller was found).
+                out.add(new String[] {kind, binary.getPath()});
             }
         }
         return out;
@@ -142,13 +149,24 @@ final class Wireless {
         return null;
     }
 
-    /** The binary of a framework: the file of its own name, or the first file there. */
+    /**
+     * The binary of a framework: the file of its own name, or the largest file there
+     * without an extension. A Mach-O binary has no extension; the plists and the asset
+     * catalogs have, and they hold no class names.
+     */
     private static File binary(File framework) {
         File own = new File(framework, framework.getName());
         if (own.isFile()) return own;
         File[] inside = framework.listFiles();
         if (inside == null) return null;
         Arrays.sort(inside);
+        File best = null;
+        for (File f : inside) {
+            if (!f.isFile()) continue;
+            if (f.getName().indexOf('.') >= 0) continue;
+            if (best == null || f.length() > best.length()) best = f;
+        }
+        if (best != null) return best;
         for (File f : inside)
             if (f.isFile()) return f;
         return null;
@@ -249,6 +267,142 @@ final class Wireless {
         } catch (IOException e) {
             Log.w(TAG, "cannot write the radio controllers' names", e);
         }
+    }
+
+    /**
+     * The networks near the phone, and where the kernel reads them: "iw dev wlan0 scan"
+     * says them, with the root's help. The guest's Wi-Fi list is the phone's list, so
+     * the two have to be the same.
+     *
+     * One line per network: the name, the address, the signal and the channel.
+     */
+    static void writeNetworks(Context c) {
+        File home = Kernel.home(c);
+        File out = new File(home, "networks.txt");
+        List<String> lines = networks();
+        try (FileWriter w = new FileWriter(out)) {
+            for (String line : lines) w.write(line + "\n");
+            Log.i(TAG, "the networks near the phone: " + lines.size());
+        } catch (IOException e) {
+            Log.w(TAG, "cannot write the networks", e);
+        }
+    }
+
+    /**
+     * Keeps the list of the networks near the phone up to date. The guest asks for it
+     * when its Wi-Fi page is opened, and the phone's list is a minute old at most.
+     */
+    static void watchNetworks(Context c) {
+        if (!watching.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            while (true) {
+                try {
+                    writeNetworks(c);
+                    Thread.sleep(60000);
+                } catch (InterruptedException e) {
+                    return;
+                } catch (Throwable e) {
+                    Log.w(TAG, "the networks are not read", e);
+                    try {
+                        Thread.sleep(60000);
+                    } catch (InterruptedException x) {
+                        return;
+                    }
+                }
+            }
+        }, "wifi-networks").start();
+    }
+
+    /** The networks near the phone: "iw dev wlan0 scan", with the root's help. */
+    private static List<String> networks() {
+        List<String> out = new ArrayList<>();
+        String scan = root("iw dev wlan0 scan");
+        String bssid = "", ssid = "";
+        int rssi = 0, freq = 0;
+        for (String line : scan.split("\n")) {
+            line = line.trim();
+            if (line.startsWith("BSS ")) {
+                if (!bssid.isEmpty()) add(out, ssid, bssid, rssi, freq);
+                bssid = "";
+                ssid = "";
+                rssi = 0;
+                freq = 0;
+                String rest = line.substring(4).trim();
+                int space = rest.indexOf(' ');
+                bssid = space > 0 ? rest.substring(0, space) : rest;
+            } else if (line.startsWith("SSID:")) {
+                ssid = line.substring(5).trim();
+            } else if (line.startsWith("signal:")) {
+                String v = line.substring(7).trim();
+                int space = v.indexOf(' ');
+                try {
+                    rssi = (int) Double.parseDouble(space > 0 ? v.substring(0, space) : v);
+                } catch (Throwable e) {
+                    rssi = 0;
+                }
+            } else if (line.startsWith("freq:")) {
+                try {
+                    freq = Integer.parseInt(line.substring(5).trim());
+                } catch (Throwable e) {
+                    freq = 0;
+                }
+            }
+        }
+        if (!bssid.isEmpty()) add(out, ssid, bssid, rssi, freq);
+        if (out.isEmpty()) out.addAll(networksFromDumpsys());
+        return out;
+    }
+
+    /** The networks near the phone, as Android says it: "dumpsys wifi" lists them. */
+    private static List<String> networksFromDumpsys() {
+        List<String> out = new ArrayList<>();
+        String dump = root("dumpsys wifi");
+        String bssid = "", ssid = "";
+        int rssi = 0;
+        for (String line : dump.split("\n")) {
+            String t = line.trim();
+            int at = t.indexOf("BSSID:");
+            if (at >= 0) {
+                if (!bssid.isEmpty()) add(out, ssid, bssid, rssi, 0);
+                bssid = "";
+                ssid = "";
+                rssi = 0;
+                String rest = t.substring(at + 6).trim();
+                int space = rest.indexOf(' ');
+                bssid = space > 0 ? rest.substring(0, space) : rest;
+                continue;
+            }
+            at = t.indexOf("SSID:");
+            if (at >= 0) {
+                ssid = t.substring(at + 5).trim();
+                continue;
+            }
+            at = t.indexOf("RSSI:");
+            if (at >= 0) {
+                String rest = t.substring(at + 5).trim();
+                int space = rest.indexOf(' ');
+                try {
+                    rssi = Integer.parseInt(space > 0 ? rest.substring(0, space) : rest);
+                } catch (Throwable e) {
+                    rssi = 0;
+                }
+            }
+        }
+        if (!bssid.isEmpty()) add(out, ssid, bssid, rssi, 0);
+        return out;
+    }
+
+    /** One line of the list: the name, the address, the signal and the channel. */
+    private static void add(List<String> out, String ssid, String bssid, int rssi, int freq) {
+        if (ssid.isEmpty() || bssid.isEmpty()) return;  // a hidden network
+        out.add(ssid + "|" + bssid + "|" + rssi + "|" + channel(freq));
+    }
+
+    /** The channel of a frequency in MHz. */
+    private static int channel(int freq) {
+        if (freq >= 2412 && freq <= 2472) return (freq - 2407) / 5;
+        if (freq >= 5180 && freq <= 5825) return (freq - 5000) / 5;
+        return 0;
     }
 
     /**

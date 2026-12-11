@@ -59,6 +59,7 @@ final class Kernel {
         cmd.add(BatteryLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
         Wireless.writeForKernel(c);  // the names of the radio controllers, out of the guest's own frameworks
+        Wireless.watchNetworks(c);   // the networks near the phone, for the guest's Wi-Fi list
         // Hardware rendering, where the GPU's host starts.
         boolean phone = Device.current(c) == Device.PHONE;
         java.util.List<String> gpu = Gpu.start(c, home);
