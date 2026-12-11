@@ -173,8 +173,6 @@ public final class SettingsActivity extends Activity {
         swiftuiDetail = row(g, getString(R.string.settings_swiftui), swiftuiLabel(), v -> cycleSwiftui());
         row(g, getString(R.string.settings_restart), getString(R.string.settings_restart_detail), v -> restartIos());
         g = group(null);
-        row(g, getString(R.string.settings_immersive), immersiveLabel(), v -> toggleImmersive());
-        g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);
@@ -340,45 +338,6 @@ public final class SettingsActivity extends Activity {
         new Thread(() -> {
             Kernel.shutdown();
         }, "restart-ios").start();
-    }
-
-    /** Whether the system bars stay away from the panel for good. */
-    private String immersiveLabel() {
-        return getString(Immersive.isOn(this) ? R.string.immersive_on : R.string.immersive_off);
-    }
-
-    /**
-     * The system bars (the status bar at the top, the navigation bar at the bottom) are
-     * the system's to bring back when a finger comes in from the top or the bottom: the
-     * app hides them, but that gesture belongs to the system. Only a privileged app can
-     * keep them away for good, with the setting policy_control.
-     *
-     * With root the app writes it itself. Without, the command is given to the user:
-     * Shizuku and ADB run as the shell user, which may write that setting too.
-     */
-    private void toggleImmersive() {
-        boolean on = !Immersive.isOn(this);
-        if (Immersive.hasRoot()) {
-            boolean done = Immersive.applyWithRoot(this, on);
-            android.widget.Toast.makeText(this, done
-                    ? (on ? R.string.immersive_on_done : R.string.immersive_off_done)
-                    : R.string.immersive_root_failed, android.widget.Toast.LENGTH_LONG).show();
-            return;
-        }
-        String cmd = Immersive.command(this, on);
-        new android.app.AlertDialog.Builder(this)
-                .setTitle(R.string.immersive_command_title)
-                .setMessage(getString(R.string.immersive_command, cmd))
-                .setPositiveButton(android.R.string.ok, null)
-                .setNeutralButton(R.string.immersive_copy, (d, w) -> {
-                    android.content.ClipboardManager cm =
-                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null)
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("policy_control", cmd));
-                    android.widget.Toast.makeText(this, R.string.immersive_copied,
-                            android.widget.Toast.LENGTH_SHORT).show();
-                })
-                .show();
     }
 
     private void about() {

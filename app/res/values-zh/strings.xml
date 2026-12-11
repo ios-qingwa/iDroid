@@ -158,16 +158,6 @@
     <string name="install_one_file_detail">这台设备上的任意位置</string>
     <string name="install_none_there">那个文件夹里没有 IPA 文件。</string>
     <string name="install_tap_to_install">点一下就装进 iOS</string>
-    <string name="settings_immersive">沉浸式模式</string>
-    <string name="immersive_on">系统栏不再出现；音量加减同时按可以切回来</string>
-    <string name="immersive_off">跟随系统；音量加减同时按可以切换</string>
-    <string name="immersive_on_done">系统栏以后不会再出现了。</string>
-    <string name="immersive_off_done">系统栏恢复了。</string>
-    <string name="immersive_root_failed">root 没有成功。</string>
-    <string name="immersive_command_title">一条命令</string>
-    <string name="immersive_command">用 Shizuku 或 ADB 执行下面这条命令（它们以 shell 用户运行，能写这个设置）：\n\n%s</string>
-    <string name="immersive_copy">复制</string>
-    <string name="immersive_copied">已复制</string>
     <string name="ipa_no_picker">这台设备上没有文件选择器。</string>
     <string name="settings_swiftui">SwiftUI 用 GPU 绘制</string>
     <string name="swiftui_gpu_on">开（实验：部分 App 会卡住）</string>

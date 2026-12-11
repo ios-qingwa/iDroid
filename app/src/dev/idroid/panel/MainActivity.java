@@ -21,7 +21,7 @@ import android.window.OnBackInvokedDispatcher;
  */
 public final class MainActivity extends Activity {
     /** Wait before re-hiding unexpectedly visible bars so transient swipe peeks are not fought. */
-    private static final long IMMERSIVE_REHIDE_DELAY_MS = 250;
+    private static final long BARS_REHIDE_DELAY_MS = 250;
 
     private PanelLink link;
     private AudioLink sound;
@@ -29,12 +29,10 @@ public final class MainActivity extends Activity {
     private HomeReady homeReady;
     /** The volume keys that are held now: both at once is the system's own command. */
     private boolean volumeUp, volumeDown;
-    /** What the system said about the immersive mode when this window was made. */
-    private String immersiveAtStart = "";
-    private final Runnable reapplyImmersive = () -> {
+    private final Runnable rehideBars = () -> {
         if (!hasWindowFocus() || isFinishing() || isInMultiWindowMode()) return;
         if (Build.VERSION.SDK_INT >= 30 && !shouldRehideSystemBarsApi30()) return;
-        applyImmersiveMode();
+        hideSystemBars();
     };
 
     @Override
@@ -57,13 +55,12 @@ public final class MainActivity extends Activity {
         panel.setLink(link);
         homeReady = new HomeReady(this, panel);
         setContentView(panel);
-        if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
-        applyImmersiveMode();
+        if (Build.VERSION.SDK_INT >= 30) installBarsInsetsListener();
+        hideSystemBars();
         if (Build.VERSION.SDK_INT >= 34) followBackGestures();
         else if (Build.VERSION.SDK_INT >= 33) takeBack();
         if (savedInstanceState == null) Installer.handle(this, getIntent());  // IPA files (InstallActivity)
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
-        immersiveAtStart = Immersive.state(this);
     }
 
     @Override
@@ -138,9 +135,9 @@ public final class MainActivity extends Activity {
             case KeyEvent.KEYCODE_VOLUME_DOWN: usage = PanelLink.USAGE_VOLUME_DOWN; break;
             default: return super.dispatchKeyEvent(e);
         }
-        // Both volume keys at once is the system's own command to enter or leave the
-        // immersive mode (the bars stay away then). The system reads that before the app
-        // sees the keys, so the app only keeps them from iOS while both are held.
+        // Both volume keys at once is the system's own command (where it still has
+        // one). The system reads that before the app sees the keys, so the app only
+        // keeps them from iOS while both are held.
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if (usage == PanelLink.USAGE_VOLUME_UP) volumeUp = down; else volumeDown = down;
         if (volumeUp && volumeDown) return true;
@@ -161,17 +158,17 @@ public final class MainActivity extends Activity {
 
     /** Re-hides system bars if they stay visible unexpectedly, without fighting transient peeks or IME. */
     @android.annotation.TargetApi(30)
-    private void installImmersiveInsetsListener() {
+    private void installBarsInsetsListener() {
         View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((v, insets) -> {
             if (hasWindowFocus() && !isInMultiWindowMode()
                     && (insets.isVisible(WindowInsets.Type.statusBars())
                         || insets.isVisible(WindowInsets.Type.navigationBars()))
                     && !insets.isVisible(WindowInsets.Type.ime())) {
-                v.removeCallbacks(reapplyImmersive);
-                v.postDelayed(reapplyImmersive, IMMERSIVE_REHIDE_DELAY_MS);
+                v.removeCallbacks(rehideBars);
+                v.postDelayed(rehideBars, BARS_REHIDE_DELAY_MS);
             } else {
-                v.removeCallbacks(reapplyImmersive);
+                v.removeCallbacks(rehideBars);
             }
             return v.onApplyWindowInsets(insets);
         });
@@ -187,17 +184,17 @@ public final class MainActivity extends Activity {
                 || insets.isVisible(WindowInsets.Type.navigationBars());
     }
 
-    /** Sticky immersive fullscreen: edge swipes reveal transient bars instead of exiting immediately. */
-    private void applyImmersiveMode() {
+    /** The system bars stay out of the way: a swipe from an edge may call them out, and they go back. */
+    private void hideSystemBars() {
         if (isFinishing()) return;
         View decor = getWindow().peekDecorView();
-        if (decor != null) decor.removeCallbacks(reapplyImmersive);
-        if (Build.VERSION.SDK_INT >= 30) applyImmersiveApi30();
-        else applyImmersiveLegacy();
+        if (decor != null) decor.removeCallbacks(rehideBars);
+        if (Build.VERSION.SDK_INT >= 30) hideSystemBarsApi30();
+        else hideSystemBarsLegacy();
     }
 
     @android.annotation.TargetApi(30)
-    private void applyImmersiveApi30() {
+    private void hideSystemBarsApi30() {
         WindowInsetsController c = getWindow().getInsetsController();
         if (c == null) return;
         c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -205,7 +202,7 @@ public final class MainActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
-    private void applyImmersiveLegacy() {
+    private void hideSystemBarsLegacy() {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -218,7 +215,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         View decor = getWindow().peekDecorView();
-        if (decor != null) decor.removeCallbacks(reapplyImmersive);
+        if (decor != null) decor.removeCallbacks(rehideBars);
         super.onPause();
     }
 
@@ -226,10 +223,10 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
-            applyImmersiveMode();
+            hideSystemBars();
         } else {
             View decor = getWindow().peekDecorView();
-            if (decor != null) decor.removeCallbacks(reapplyImmersive);
+            if (decor != null) decor.removeCallbacks(rehideBars);
         }
         excludeBottom();
     }
@@ -305,20 +302,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        applyImmersiveMode();
-        String now = Immersive.state(this);
-        // What the system says about the bars, and what its policy is: a phone whose
-        // System UI does not read the policy keeps the bars away only while the app
-        // says so, and the log says which of the two this is.
-        android.util.Log.i("iDroid", "immersive: " + (now.isEmpty() ? "off" : now)
-                + ", policy_control: " + Immersive.policy(this));
-        if (!now.equals(immersiveAtStart)) {
-            // The settings changed the immersive mode: the window is made again, so that
-            // the system applies its new policy to it.
-            immersiveAtStart = now;
-            recreate();
-            return;
-        }
+        hideSystemBars();
         if (panel != null) panel.refit();  // the settings may have changed how the picture goes
         excludeBottom();
     }

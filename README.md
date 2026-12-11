@@ -249,13 +249,9 @@ App 自己会把状态栏和导航栏藏起来（`MainActivity.onWindowFocusChan
 `WindowInsetsController.hide`），但**从屏幕顶端或底端往里滑，系统还是会把它们带回来**——
 那个手势归系统管，App 拦不住。
 
-只有**有权限的 App** 能让它不再回来：`policy_control` 这个设置告诉系统「这个 App 的窗口
-是沉浸式的」，之后上下滑动也不会有系统栏。写它要 `WRITE_SECURE_SETTINGS`，**root 有，
-Shizuku 也有**（它以 shell 用户运行）。
-
 **上游在 2026-12-11 也修了这一条**（`b70ce2a`，issue #164「harden API-aware fullscreen
-immersive mode」），本 fork 已经带过来：系统栏被滑出来之后**两秒自动重新隐藏**
-（`MainActivity` 的 `installImmersiveInsetsListener` + `applyImmersiveMode`），而不是像
+immersive mode」），本 fork 已经带过来：系统栏被滑出来之后**很快（0.25 秒）自动重新隐藏**
+（`MainActivity` 的 `installBarsInsetsListener` + `hideSystemBars`），而不是像
 以前那样一直留着；显示区域也改成 API 30 以上的 `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`，
 让 iOS 的状态栏顶到刘海里。
 
@@ -264,20 +260,14 @@ immersive mode」），本 fork 已经带过来：系统栏被滑出来之后**�
 这样安卓的返回手势仍然能退出任务。这个排除列表和本 fork 底部那条带
 （底部上滑是 iOS 的 Home）**合成了一个列表**：两边各自设置会互相顶掉，只有最后一次算数。
 
-本 fork 的做法（设置 → **沉浸式模式**）：
-
-- **有 root**：App 自己执行 `settings put global policy_control immersive.full=dev.idroid.panel`
-  （顺带把 `immersive_mode_confirmations` 设成 confirmed，不再提示「下拉退出全屏」）；
-- **没有 root**：弹窗给出那条命令，一键复制 —— 用 **Shizuku** 或 **ADB** 执行都行
-  （两者都是 shell 用户，能写这个设置）；
-- 系统自己那条路也留着：**音量加、减同时按住**就是系统的「进/出沉浸式模式」命令。
-  系统在 App 之前就看到了这两个键，App 只是在这期间不把它们转给 iOS（`dispatchKeyEvent`）。
-
-设置改了之后回到面板，App 会重建自己的窗口（`MainActivity.onResume` 里比较状态），
-这样系统才会把新的策略应用到它身上。
+**这一条到此为止**：让系统的边缘手势**完全不叫出系统栏**，只有系统自己那个隐藏开关
+（`policy_control` 的 `immersive.full`）做得到，而**各家 ROM 自己决定认不认**——
+小米／HyperOS 这类常常只认一半甚至不认（本机实测：策略确实写进去了，栏照样被滑出来）。
+App 没有别的办法，所以**不再提供这个开关**：设置里没有这一项，不给一个在这台手机上
+不起作用的东西留入口。
 
 装上之后要确认三件事：iOS 显示着的时候从顶部或底端往里滑，系统栏还会不会被带出来
-（带出来的话两秒后会自己回去）；左右边中间那两条返回手势是不是还给安卓（iOS 没起来时）；
+（带出来的话很快会自己回去）；左右边中间那两条返回手势是不是还给安卓（iOS 没起来时）；
 iOS 的画面是不是顶到了刘海里（`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`）。
 
 ### 2f. iOS 里的电量读不出来：根因与修法
@@ -474,35 +464,7 @@ routine io_registry_entry_set_properties(
 （新架构给的是 16.16）；`DisplayBrightness` 是滑块的位置、不是亮度，**不拿来调屏**；
 `Brightness_Scale` 是刻度、不是亮度，也不拿来调屏。
 
-### 2g-4. 沉浸式：App 自己藏栏是有效的，系统策略在这台手机上不一定认
-
-用户说「沉浸式还是没有效果」。这次日志里的 `logcat` 给出了实情：
-
-- **App 确实把栏藏了**：`InsetsController: dev.idroid.panel.MainActivity hide:
-  statusBars navigationBars`（好几次）；
-- **系统策略也确实写进去了**：用户在设置里拨了开关，MainActivity 随后**重建**了
-  （`MainActivity@a41f549` → `@3656e93`），说明 `policy_control` 的状态变了，
-  App 才 `recreate()` 让系统对新窗口套用新策略；
-- 但**从屏幕边缘滑一下，栏还是出来**。
-
-这是**系统行为，不是 App 的 bug**：Android 15 以后
-`setSystemBarsBehavior(BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE)` 只管「藏起来之后
-怎么被临时叫出来」，**并不保证它们再也不出来**；`policy_control` 的
-`immersive.full` 是**各家 ROM 自己决定认不认**的隐藏开关，**小米／HyperOS 这类
-厂家的 ROM 常常只认一半甚至不认**。网上能找到的实测也是这个结论：AOSP／Pixel 认，
-三星／小米常常不认。
-
-所以这一版做的是**能做的**：
-
-- 栏被叫出来后**从 2 秒改成 0.25 秒**就重新藏（原来那 2 秒里用户看得见）；
-- **日志里写下系统自己怎么说**（`immersive: …, policy_control: …`），
-  下一次日志就能分清是「策略没写进去」还是「写进去了但这台机器不认」；
-- 保留上游带来的两侧/底部手势排除，和本 fork 的底部条带合成一份。
-
-**做不到的是**：让系统边缘手势**完全不叫出栏**——那要 ROM 认 `immersive.full`，
-App 没有别的办法。
-
-### 2g-5. 装不上 App：把「为什么」从 toast 变成对话框
+### 2g-4. 装不上 App：把「为什么」从 toast 变成对话框
 
 App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP，密钥在硬件里），
 这条早就写在 README 里，但它是**一条 toast**：那么长一段字，还没读完就没了，
@@ -515,7 +477,7 @@ App Store 加密（FairPlay）的包在这台机器上**解不开**（没有 SEP
 
 | 上游提交 | 带来什么 | 本 fork 的处理 |
 | --- | --- | --- |
-| `b70ce2a` (#164) | 全屏沉浸模式加固：系统栏滑出来后 2 秒自动重新隐藏；两侧的系统返回手势排除 | 直接带过来；和本 fork 的**底部手势排除**合并成一份列表（两边各自设置会互相顶掉） |
+| `b70ce2a` (#164) | 全屏加固：系统栏滑出来后自动重新隐藏（上游是 2 秒，本 fork 改成 0.25 秒）；两侧的系统返回手势排除 | 直接带过来；和本 fork 的**底部手势排除**合并成一份列表（两边各自设置会互相顶掉） |
 | `14f511a` (#204) | 内核补出 `AppleSMC` 的 keys 端点 | 直接带过来。**这修的正是上面记的「PerfPowerServices 一直占满一核」**：那个守护进程按索引一个个问 SMC 的键，没有这个服务它就永远问下去 |
 | `77df9aa` (#202) | 用 CPU 渲染时给 guest 加上 `CA_DISABLE_ASYNCHRONOUS=1` | 直接带过来。**这修的是 CPU 渲染下从 App 回桌面会让 backboardd abort**（本 fork 默认就关着 SwiftUI 的 GPU，CPU 渲染是常态） |
 | `2b1d2ed` (#237) | 探测 `PR_PAC_SET_ENABLED_KEYS`，不再要求 Linux 5.13 | 直接带过来（本机是 Android 17，内核比 5.13 新） |
@@ -704,9 +666,10 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
   的兴趣通知；**iOS 状态栏右上角显示绿色电池图标和「97%」**（截图确认）
 - ✅ **宿主状态链通了**：`ikernel: phone state: wifi 1 (-46 dBm, 4 of 4, ""),
   bluetooth 2, brightness 7%, signal -1 of 4, carrier "中国移动"`
-- ⏳ **沉浸模式待确认手感**（上游 `b70ce2a` 的两秒自动重隐 + 两侧手势排除）
-- ⏳ **亮度待定键名**：这一版内核已经带上了测量（设备树的原话、guest 开的 user client、
-  guest 的调用实参），拿到日志就能认出来
+- ⏳ **系统栏**：App 自己藏着（滑出来 0.25 秒后自己回去），但**从边缘滑一下被系统叫出来
+  拦不住**——那是系统的手势，`policy_control` 那条隐藏开关这台手机不认，所以这条到此为止
+- ⏳ **亮度待实测**：0.3-38 把 `AppleARMBacklight` 服务补齐了（`IODisplayParameters`、
+  面板自己的数、guest 写的值也接住了），滑块到底动不动等真机
 - ⏳ **WiFi / 蓝牙 / 运营商信号：guest 里没有读者**（实测 132 个缺失属性名里一个都没有），
   要显示它们得模拟无线硬件，不是补键名的事
 

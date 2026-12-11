@@ -160,16 +160,6 @@
     <string name="install_one_file_detail">Anywhere on this device</string>
     <string name="install_none_there">No IPA files in that folder.</string>
     <string name="install_tap_to_install">Tap to install it in iOS</string>
-    <string name="settings_immersive">Immersive mode</string>
-    <string name="immersive_on">The system bars stay away; both volume keys at once switches it back</string>
-    <string name="immersive_off">Following the system; both volume keys at once switches it</string>
-    <string name="immersive_on_done">The system bars stay away from now on.</string>
-    <string name="immersive_off_done">The system bars are back.</string>
-    <string name="immersive_root_failed">Root did not do it.</string>
-    <string name="immersive_command_title">One command</string>
-    <string name="immersive_command">Run this with Shizuku or ADB (both run as the shell user, which may write this setting):\n\n%s</string>
-    <string name="immersive_copy">Copy</string>
-    <string name="immersive_copied">Copied</string>
     <string name="ipa_no_picker">No file picker on this device.</string>
     <string name="settings_swiftui">SwiftUI on the GPU</string>
     <string name="swiftui_gpu_on">On (experimental: some apps freeze)</string>
