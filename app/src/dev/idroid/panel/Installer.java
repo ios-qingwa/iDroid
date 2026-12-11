@@ -90,10 +90,13 @@ final class Installer {
                 return;
             }
             int[] why = {0};
-            int found = unpack(c, uri, part, why);
+            String[] culprit = {null};
+            int found = unpack(c, uri, part, why, culprit);
             if (found != 0) {
                 deleteAll(part);
-                if (found == 2) toast(c, c.getString(why[0], name));
+                if (found == 2 && culprit[0] != null && why[0] == R.string.ipa_encrypted)
+                    toast(c, c.getString(R.string.ipa_encrypted_in, name, culprit[0]));
+                else if (found == 2) toast(c, c.getString(why[0], name));
                 else toast(c, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name));
                 return;
             }
@@ -178,7 +181,8 @@ final class Installer {
         return out;
     }
 
-    /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it; 2: an app iOS cannot take. */    private static int unpack(Context c, Uri uri, File to, int[] why) throws IOException {
+    /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it; 2: an app iOS cannot take. */
+    private static int unpack(Context c, Uri uri, File to, int[] why, String[] culprit) throws IOException {
         try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("no stream");
             ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw, 1 << 16));
@@ -205,6 +209,7 @@ final class Installer {
                             int problem = MachO.problem(head);
                             if (problem != 0) {
                                 why[0] = problem;
+                                culprit[0] = e.getName();  // which executable it is
                                 return 2;
                             }
                         }

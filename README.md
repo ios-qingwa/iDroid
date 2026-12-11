@@ -222,6 +222,24 @@ dyld 因此跳过它自己的签名校验；上游那个安装守护进程也只
 能装的是**未加密的 IPA**：Xcode 里 Build 时把 Signing 选成 "Sign to Run Locally" 自己构建的，
 从越狱机器上导出的脱壳包，或者第三方站点的未加密版。
 
+**为什么不能在 iDroid 里加一个「自动砸壳」**（这是常见的问题，答案不在实现难度上）：
+
+- FairPlay 的密钥在 **SEP（安全隔区）**里，那是一块独立的硬件。App Store 下载的 IPA 里
+  放的是**用下载那台设备的密钥加密过的 app key**（`sinf` 原子）。
+- iDroid 的这个 iOS **没有 SEP**：上游自己的内核注释就写着 "there is no SEP here"
+  （`kernel/iokit.cpp` 里 `AppleSEPManager` 只是个空壳）。
+- 所以就算把 SEP 模拟出来（那本身就是一个大工程），手里也只有「某台越狱 iPhone 的设备密钥」
+  才能解开对应的 IPA —— 密钥是**跟设备绑定的**，不是跟账号绑定的。
+
+**已核实的事实**：`ipatool`（`majd/ipatool`，有 Windows 版）从 App Store 下载的包
+**仍然是加密的**。它的 `pkg/appstore/appstore_replicate_sinf.go` 做的是**复制 `sinf`
+密钥块**（为了让下载的包能在买过这个应用的那台设备上装上），不是解密。所以
+「用 ipatool 下载」不等于「脱壳」。
+
+本 fork 在 App 里能做的已经做了：**装之前先读 Mach-O 头**，看得出这个包是加密了还是
+没有、是 arm64 还是别的架构，并且**报出包里的哪个可执行文件被加密**
+（`Payload/xxx.app/xxx`），省得反复试。真正的脱壳只能在外面做。
+
 **本 fork 给的替代**：设置里新增「**安装应用**」页——选一个文件夹（比如「下载」），里面所有 `.ipa` 会列出来，**点一下就装进 iOS**，不用每次都走文件选择器。同一页把巨魔为什么不行、什么样的包能装写在明面上。
 
 
@@ -234,6 +252,17 @@ App 自己会把状态栏和导航栏藏起来（`MainActivity.onWindowFocusChan
 只有**有权限的 App** 能让它不再回来：`policy_control` 这个设置告诉系统「这个 App 的窗口
 是沉浸式的」，之后上下滑动也不会有系统栏。写它要 `WRITE_SECURE_SETTINGS`，**root 有，
 Shizuku 也有**（它以 shell 用户运行）。
+
+**上游在 2026-12-11 也修了这一条**（`b70ce2a`，issue #164「harden API-aware fullscreen
+immersive mode」），本 fork 已经带过来：系统栏被滑出来之后**两秒自动重新隐藏**
+（`MainActivity` 的 `installImmersiveInsetsListener` + `applyImmersiveMode`），而不是像
+以前那样一直留着；显示区域也改成 API 30 以上的 `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`，
+让 iOS 的状态栏顶到刘海里。
+
+同一个提交还改了**两侧的系统手势**：iOS 显示着的时候，屏幕左右边中间各 200dp
+（Android 每条边的上限）从系统的返回手势里排除掉，iOS 没起来的时候取消排除，
+这样安卓的返回手势仍然能退出任务。这个排除列表和本 fork 底部那条带
+（底部上滑是 iOS 的 Home）**合成了一个列表**：两边各自设置会互相顶掉，只有最后一次算数。
 
 本 fork 的做法（设置 → **沉浸式模式**）：
 
@@ -312,6 +341,21 @@ ikernel: IOKit wants: AirPort
 因为没有硬件它们会一直重试、拖慢开机）。所以「状态栏右上角那个 WiFi 图标亮起来」
 和「设置里列出周围的 WiFi」是两回事：前者要框架读得到状态（本 fork 在做），
 后者要真的模拟出 WiFi 硬件（`wifid` 要有真正的 802.11 传输层，量级大得多）。
+
+### 2h. 上游这四天更新了什么（本 fork 已经带过来的）
+
+上游 `tiann/iDroid` 的 `main` 到了 `b70ce2a`，本 fork 从 `32bd119` 往上带了四个提交：
+
+| 上游提交 | 带来什么 | 本 fork 的处理 |
+| --- | --- | --- |
+| `b70ce2a` (#164) | 全屏沉浸模式加固：系统栏滑出来后 2 秒自动重新隐藏；两侧的系统返回手势排除 | 直接带过来；和本 fork 的**底部手势排除**合并成一份列表（两边各自设置会互相顶掉） |
+| `14f511a` (#204) | 内核补出 `AppleSMC` 的 keys 端点 | 直接带过来。**这修的正是上面记的「PerfPowerServices 一直占满一核」**：那个守护进程按索引一个个问 SMC 的键，没有这个服务它就永远问下去 |
+| `77df9aa` (#202) | 用 CPU 渲染时给 guest 加上 `CA_DISABLE_ASYNCHRONOUS=1` | 直接带过来。**这修的是 CPU 渲染下从 App 回桌面会让 backboardd abort**（本 fork 默认就关着 SwiftUI 的 GPU，CPU 渲染是常态） |
+| `2b1d2ed` (#237) | 探测 `PR_PAC_SET_ENABLED_KEYS`，不再要求 Linux 5.13 | 直接带过来（本机是 Android 17，内核比 5.13 新） |
+
+上游的 `d56e3d1`（Adreno 740 走 Mesa Turnip）和 `32bd119`（fwprep 的 LZVN）**没有整体合**：
+前者要 Rust 重编 GPU 二进制，后者要 Go 重编 fwprep，本机两者都没有，仍旧复用官方 v0.3
+包里的二进制。
 
 ### 3. 卡顿：先确认 GPU 渲染有没有启动
 
