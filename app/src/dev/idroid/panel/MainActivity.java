@@ -29,6 +29,8 @@ public final class MainActivity extends Activity {
     private HomeReady homeReady;
     /** The volume keys that are held now: both at once is the system's own command. */
     private boolean volumeUp, volumeDown;
+    private Thread bootWatch;  // the boot's end, if this app process started it (watchBoot)
+    private int bootWatched = -1;  // the boot that watcher belongs to: a new boot gets its own
     private final Runnable rehideBars = () -> {
         if (!hasWindowFocus() || isFinishing() || isInMultiWindowMode()) return;
         if (Build.VERSION.SDK_INT >= 30 && !shouldRehideSystemBarsApi30()) return;
@@ -281,12 +283,46 @@ public final class MainActivity extends Activity {
             homeReady.start();  // after the boot: a new one has removed what the last said
             if (state == Kernel.State.FAILED)
                 panel.setStatus(app.getString(R.string.status_failed), app.getString(R.string.status_failed_detail));
-            else if (first)
+            else if (first) {
+                panel.clearFailure();  // a first boot on its way is not the failure the last one left
                 panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
+            }
+            else if (Kernel.started())
+                panel.clearFailure();  // a new system: the failure the last boot ended with is not its own
+            if (state == Kernel.State.RUNNING && Kernel.started()) watchBoot(app);
         }, "boot").start();
         link.start();
         sound = new AudioLink();
         sound.start();
+
+    }
+
+    /**
+     * A boot that ends after it started: ikernel is up, then its first process, launchd, exits
+     * (a guest process trapped, a daemon crash-looped until the system gave up) and the panel
+     * never answers. The panel used to keep the boot screen, and the reason stayed in
+     * files/ikernel.log, where only adb found it. This watches the system this app process
+     * started for five minutes and, when it ends, says so with the log's last word on it
+     * (Kernel.why: the guest process and its signal, launchd's status).
+     */
+    private void watchBoot(android.content.Context app) {
+        final int boot = Kernel.generation();  // this boot's: another one's end is not this one's
+        // A watcher of an earlier boot may still be alive (its report is dropped by Kernel.report):
+        // that is not a reason to leave this boot unwatched.
+        if (bootWatch != null && bootWatch.isAlive() && bootWatched == boot) return;
+        bootWatched = boot;
+        bootWatch = new Thread(() -> {
+            for (int i = 0; i < 150; i++) {
+                android.os.SystemClock.sleep(2000);
+                if (!Kernel.ended()) continue;
+                String why = Kernel.why(app);
+                Kernel.report(boot, () -> panel.showFailure(  // unless a later boot took over
+                        app.getString(R.string.status_failed),
+                        why != null ? why : app.getString(R.string.status_failed_detail)));
+                return;
+            }
+        }, "boot-watch");
+        bootWatch.start();
     }
 
     @Override
