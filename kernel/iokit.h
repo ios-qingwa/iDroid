@@ -12,6 +12,13 @@ namespace idroid::iokit {
 // Allocates the shared input queue before guest processes fork.
 void init_input();
 
+// Built-in panel geometry reported by IOMobileFramebufferShim and touch rim detection
+// (defaults to iPhone14,7: 1170 x 2532 at 460 ppi; overridable with --panel WxH[@PPI]).
+extern uint32_t g_panel_width;
+extern uint32_t g_panel_height;
+extern uint32_t g_panel_ppi;
+extern int g_touch_rotate;  // degrees (0, 90, 180, 270) applied to touch-as-trackpad deltas
+
 // Answers an IOKit MIG request (ids 2800..2899) sent to the main port or to an IOKit
 // object. Returns false if the routine is not one handled here.
 bool serve(mig::Kobj kind, const mig::Request& rq, mig::ReplySpec& out);
@@ -39,5 +46,8 @@ extern bool g_wireless_on;
 // The file the app writes the names of the radio controllers into: the app's own
 // directory, beside the root (main.cpp), which it can write without root.
 extern std::string g_wireless_file;
+
+// Allocate the built-in display state once, before the first guest fork.
+void init_panel_power();
 
 }  // namespace idroid::iokit

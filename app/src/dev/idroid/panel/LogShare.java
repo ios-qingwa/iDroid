@@ -58,6 +58,12 @@ final class LogShare {
         return zip;
     }
 
+    static void shareSummary(Activity a, String text) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, text);
+        a.startActivity(Intent.createChooser(send, a.getString(R.string.exit_title)));
+    }
+
     /**
      * What the guest itself says about the radios: the strings of the frameworks that
      * speak to them (the name of the controller is in there), the kexts the guest has (a

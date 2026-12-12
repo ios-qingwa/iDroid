@@ -15,12 +15,12 @@
 #                        the DNS bridge) and, when Go is missing, the firmware's
 #                        preparation
 #
-# The upstream package is the release v0.5, the one this tree is based on: the GPU
+# The upstream package is the release v0.6, the one this tree is based on: the GPU
 # path, the speaker's driver, the guest's daemons (the IPA installer's, the DNS
 # bridge and the camera provider), the Vulkan driver with its hooks and, when Go is
-# missing, the firmware's preparation all come from it. Taking v0.5's (not v0.4's)
-# is what brings that release's sound, its haptics, its motion sensors and its GPU
-# fixes into the package.
+# missing, the firmware's preparation all come from it. Taking v0.6's (not v0.5's)
+# is what brings that release's iPad and Mac support, its clipboard, its torch and
+# its GPU fixes into the package.
 set -e
 cd "$(dirname "$0")/.."
 WS="$(pwd)"
@@ -33,7 +33,7 @@ JAR="$SDK/platforms/android-36/android.jar"
 NDK="${ANDROID_NDK:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
 export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK" ANDROID_NDK="$NDK"
 O="build/apk"
-UPSTREAM_APK="${UPSTREAM_APK:-$WS/upstream/iDroid-v0.5.apk}"
+UPSTREAM_APK="${UPSTREAM_APK:-$WS/upstream/iDroid-v0.6.apk}"
 UPSTREAM_DIR="$WS/upstream"
 
 [ -f "$JAR" ] || { echo "build-apk.sh: no android.jar at $JAR"; exit 1; }
@@ -41,7 +41,7 @@ UPSTREAM_DIR="$WS/upstream"
 [ -f "$UPSTREAM_APK" ] || {
   echo "build-apk.sh: no upstream APK at $UPSTREAM_APK"
   echo "  Get it:  sh scripts-15pro/fetch-upstream.sh"
-  echo "  (the release v0.5's package, checked against its SHA-256)"
+  echo "  (the release v0.6's package, checked against its SHA-256)"
   exit 1
 }
 
@@ -128,7 +128,7 @@ if command -v go >/dev/null 2>&1; then
   fi
 else
   echo "build-apk.sh: no Go: the firmware's preparation is the upstream one"
-  echo "  (the upstream v0.5's one installs from a local IPSW file too, and knows the camera)"
+  echo "  (the upstream v0.6's one installs from a local IPSW file too, and knows the camera)"
 fi
 
 # ---- the parts taken from the upstream package ----------------------------------------
@@ -141,7 +141,7 @@ U="$UPSTREAM_DIR/extracted"
 cp "$U/lib/arm64-v8a/libgpuhost.so" "$O/lib/arm64-v8a/"
 cp "$U/lib/arm64-v8a/libreims_vgpu.so" "$O/lib/arm64-v8a/"
 cp "$U/lib/arm64-v8a/libreims_vgpu_compile.so" "$O/lib/arm64-v8a/"
-# The Vulkan driver and the hooks that go with it (v0.5's release carries them; the
+# The Vulkan driver and the hooks that go with it (v0.6's release carries them; the
 # host loads them only where it is told to use Turnip, gpu-host's --driver).
 for l in libidroid_vulkan.so libvulkan_freedreno.so libfile_redirect_hook.so \
          libgsl_alloc_hook.so libhook_impl.so libmain_hook.so; do
@@ -149,7 +149,7 @@ for l in libidroid_vulkan.so libvulkan_freedreno.so libfile_redirect_hook.so \
 done
 mkdir -p "$O/assets/gpu" "$O/assets/audio" "$O/assets/daemons" "$O/assets/camera"
 cp -R "$U/assets/gpu/reims-graphics.bundle" "$O/assets/gpu/"
-# The watch's Metal bundle: the same library marked as watchOS's (the upstream's v0.5
+# The watch's Metal bundle: the same library marked as watchOS's (the upstream's v0.6
 # carries it; Gpu.java installs it when the app is the watch).
 if [ -d "$U/assets/gpu-watch/reims-graphics.bundle" ]; then
   mkdir -p "$O/assets/gpu-watch"

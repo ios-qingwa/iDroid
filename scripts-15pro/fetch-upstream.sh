@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Puts the upstream package (the release v0.5) where the build wants it.
+# Puts the upstream package (the release v0.6) where the build wants it.
 #
 # The build takes the GPU path, the Vulkan driver with its hooks, the speaker's
 # driver, the guest's daemons (the IPA installer's, the DNS bridge and the camera's
@@ -19,7 +19,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-VERSION="${UPSTREAM_VERSION:-v0.5}"
+VERSION="${UPSTREAM_VERSION:-v0.6}"
 NAME="iDroid-${VERSION}.apk"
 URL="https://github.com/tiann/iDroid/releases/download/${VERSION}/${NAME}"
 OUT="upstream/${NAME}"
@@ -28,6 +28,7 @@ MIRROR="${GITHUB_MIRROR:-}"
 # The hash of each release's package. A version that is not here has to be added
 # with the hash from its release page.
 case "$VERSION" in
+  v0.6) SHA256="a4b7cf4301c6d88008ebff44141356c4bcd71308b04e8a9189c143a6d7a6f31c" ;;
   v0.5) SHA256="6e5079828526072a94c3fdef3dc7671f366d9bcd2f9b557ef8b2d9fefd0860c8" ;;
   v0.4) SHA256="97b92b83d5e005abaaf82fc82d21cccb77fa3340f2cdf9d8c10118683c21f679" ;;
   v0.3) SHA256="e8e0abcc40bfe0822dad0cde993fae8ec86a0676eb906d167b61eb92451100e8" ;;
