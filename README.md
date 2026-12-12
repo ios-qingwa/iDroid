@@ -6,17 +6,17 @@
 |---|---|---|
 | **无法联网** | ✅ 上游已修，本 fork 补齐 | 上游已把 guest 的 socket 桥到 Android 的（`kernel/bsd_net.cpp`）；但配套的 DNS 守护进程要 iOS SDK 才能编，**不用 Mac 的构建里 DNS 靠本 fork 的 `kernel/resolv.cpp`** |
 | **底部小白条无法回 iOS 桌面** | ✅ 本 fork 修复 | Android 手势导航抢走底边上滑，系统手势优先于 App |
-| **没有声音** | ✅ 上游 v0.5 已修 | 压缩声音（AAC 等）在另一个进程里解码，iOS 连不上它（#491）；上游用 Mach 的 eventlink 与任务身份令牌解决，本 fork 自编内核即得 |
-| **iOS 不跟着手机转屏** | ✅ 上游 v0.5 已修 | 加速度／陀螺仪／磁力仪与设备运动来自安卓的传感器（#205），要官方 v0.5 的 fwprep 在设备树里建出 HID 服务 |
+| **没有声音** | ✅ 上游 v0.5 已修，v0.6 保留 | 压缩声音（AAC 等）在另一个进程里解码，iOS 连不上它（#491）；上游用 Mach 的 eventlink 与任务身份令牌解决，本 fork 自编内核即得 |
+| **iOS 不跟着手机转屏** | ✅ 上游 v0.5 已修，v0.6 保留 | 加速度／陀螺仪／磁力仪与设备运动来自安卓的传感器（#205），要官方 v0.5 的 fwprep 在设备树里建出 HID 服务 |
 | **非常卡** | ⚠️ 待实测 | 取决于 GPU 硬渲染是否启动（CPU 软渲染必然卡） |
 
 上游项目：<https://github.com/tiann/iDroid> ｜ 官网：<https://idroid.run>
 上游的 README 见 [README.upstream.md](README.upstream.md)。
 本仓库遵循上游的 GPL-3.0 许可。
 
-**本仓库是上游的 fork**：上游的完整 git 历史都在，基线是上游的 **v0.5**
-（`45d4d35`，2026-12-11 发布；v0.4 之后 58 个提交）。本 fork 在它之上加了自己的内容：
-无线（2g-7）与小米 15 Pro 的适配（2h-2）。
+**本仓库是上游的 fork**：上游的完整 git 历史都在，基线是上游的 **v0.6**
+（`bb5e85d`，2026-12-12 发布；v0.5 之后 81 个提交）。本 fork 在它之上加了自己的内容：
+无线（2g-7）与小米 15 Pro 的适配（2h-3）。
 
 ---
 
@@ -26,8 +26,8 @@
 git clone <this repo>
 cd idroid-15pro
 
-# 1. 上游 v0.5 的官方 APK（提供 GPU 硬渲染组件、扬声器驱动、iOS 侧的守护进程、
-#    相机 provider、Vulkan 驱动和固件准备工具）
+# 1. 上游 v0.6 的官方 APK（提供 GPU 硬渲染组件、扬声器驱动、iOS 侧的守护进程、
+#    相机 provider、剪贴板的 Clip.app、Vulkan 驱动和固件准备工具）
 sh scripts-15pro/fetch-upstream.sh
 
 # 2. 构建（不需要 Mac）
@@ -40,7 +40,7 @@ sh scripts-15pro/install.sh
 sh scripts-15pro/diagnose.sh
 ```
 
-`fetch-upstream.sh` 从上游的 release 下载 **v0.5** 的包并核对它的 SHA-256。GitHub 直连
+`fetch-upstream.sh` 从上游的 release 下载 **v0.6** 的包并核对它的 SHA-256。GitHub 直连
 不通时给它一个镜像：
 
 ```sh
@@ -826,6 +826,55 @@ GPU host 和本 fork 的内核（= 上游 v0.4 的内核 + 本 fork 自己的 Wi
 `PanelView.java`、`kernel/bsd_net.cpp`、`kernel/hostlink.cpp`、`kernel/iokit.cpp`），全是
 「两边都要」的小块；`kernel/iokit.cpp` 3604 行里只有 1 处，正好围着本 fork 的 `add_wireless()`。
 
+### 2h-3. 与官方 v0.6 的对齐（0.6-1）
+
+上游在 2026-12-12 发布了 **v0.6**（`bb5e85d`，v0.5 之后 81 个提交）。
+**本 fork 现在的树 = 官方 v0.6 的整棵树 + 本 fork 自己新增的内容**，其余一律跟官方一致——
+基线从 v0.5 换到了 v0.6。
+
+**为什么换**：v0.6 把 guest 从「一台 iPhone」扩到「一台设备」，并把几样一直在半路的东西
+补完了；其中有几样直接影响本 fork 的主线：
+
+| v0.6 的新东西 | 在哪一半 | 本 fork 拿到没有 |
+| --- | --- | --- |
+| **iPad 作为第三种设备**（iPad mini 6 / iPadOS 27.2.1，#404） | 内核 + App + fwprep | ✅ 自编内核与 App 就有 |
+| **macOS 27.2.1 开机到 Aqua 桌面**（实验，#431） | 内核 + App + **fwprep 的 macOS 支持**（`tools/fwprep/macos.go`） | ✅ 换成官方 v0.6 的 fwprep 就有 |
+| **剪贴板**：iOS 与安卓之间复制粘贴（#536） | App + **guest 的 Clip.app** | ✅ 官方 v0.6 包里的 `assets/clip/` 取来就有 |
+| **相机闪光灯当手电筒**（#167，TorchLevel → CameraManager LED） | 内核（`kernel/torch.cpp`）+ App（`TorchLink.java`） | ✅ 自编内核与 App 就有 |
+| **路由与网络接口**（PF_ROUTE、NET_RT_IFLIST/DUMP、接口 ioctl、IOKit en0，#458） | 内核（`kernel/bsd_if.cpp`） | ✅ 自编内核就有 |
+| **guest 的 DNS 走 mDNSResponder**（#210、#701） | guest 的守护进程 | ✅ 官方 v0.6 包里的 `idroid-dns` 取来就有 |
+| **内存压力下淘汰 guest 进程**（jetsam，#508） | 内核 | ✅ 自编内核就有 |
+| **安装失败回滚、IPA 进度与历史、宿主快捷操作**（#759、#761、#558、#496） | App | ✅ 自编 App 就有 |
+| **Turnip GPU 模式、亮度跟随系统、画中画、渲染的节拍**（#832、#532、#631、#352） | App + 内核 | ✅ |
+
+**取件源换了**：`scripts-15pro/build-apk.sh` 现在从**官方 v0.6 的包**里取那些不用 Mac、不用 Go
+就编不出来的东西（GPU 三件套、`libfwprep.so`、guest 的音频驱动与守护进程、Vulkan 驱动与它的
+hook、**剪贴板的 Clip.app**、**macOS 的 Metal bundle**）。那个包的 SHA-256 是
+`a4b7cf4301c6d88008ebff44141356c4bcd71308b04e8a9189c143a6d7a6f31c`。
+
+**这一版与官方 v0.6 的差别，就是本 fork 自己的那些内容；其余一律与官方 v0.6 逐字一致**
+（`git diff v0.6` 里剩下的 45 个文件，每一个都是下面这些）：
+
+1. **本 fork 的无线**（2g-7）：按名字发布 `wlan`／`bluetooth` 两个控制器并回应 Apple 的私有请求
+   ——**上游至今没有这一层**（v0.6 的 `kernel/` 与 `app/` 里搜 `wlan|wireless|80211|bluetooth`
+   依然零命中，`KNOWN-ISSUES.md` 仍把「iOS shows Wi-Fi off」列为未解决）；
+2. **本 fork 的 15 Pro 适配**：面板的三种适配方式（`PanelFit` 的 FIT／STRETCH／FILL）、
+   底部上滑回 iOS 桌面（底边排除带）、解析器（`kernel/resolv.cpp`）、电池记录（128 字节那一套）、
+   IPA 安装的那些提示与对话框、SwiftUI 走 GPU 的开关；
+3. **本 fork 的构建**：`scripts-15pro/`（不用 Mac 的构建、诊断、分享 root）与 `patches/`
+   里那两个补丁。
+
+**合并官方 v0.6 时官方把 App 那半整个重写了**（设置页、引导页、面板都换成新的设计系统，
+安装流程换成带队列与历史的新的一套）。所以这一版的做法是：**以官方 v0.6 的文件为底，
+把本 fork 自己的功能移植回去**，而不是在旧代码上打补丁——这样除本 fork 自有的功能外，官方 v0.6
+的形状一点没动。冲突 26 处，落在 10 个文件里；App 侧那 5 个文件（`MainActivity.java`、
+`SettingsActivity.java`、`Installer.java`、`LogShare.java`、`Gpu.java`）是重写后移植的，
+内核侧那 5 个是逐块合并的。
+
+**与 0.5-1 相比，本 fork 自有的东西没变**：无线那一层、面板适配、底边排除带、解析器、
+电池记录、IPA 提示、SwiftUI 开关都还在；变的只有官方自己的部分（App 重写、GPU patch
+系列从 0022 扩到 0037、新增 `kernel/bsd_if.cpp`／`kernel/torch.cpp` 等）。
+
 ### 2i. 相机：官方 v0.4 有，本 fork 的 0.4-1 没有，0.4-2 起有了
 
 官方 v0.4 的相机（`08f453e`，#231）是一整条链，四段：
@@ -1041,23 +1090,25 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 在 Windows 11 + Android SDK（build-tools 36.0.0 / platform 36 / NDK 28.2.13676358）
 + JDK 17 + CMake 4.5.1 + Ninja 1.13.2 + Python 3.12 上验证过：
 
-- ✅ 内核编译通过（arm64 静态可执行文件，10.9 MB），含上游 v0.5 的网络栈
-  （`kernel/bsd_net.cpp`）、上游新加的电池支持（`kernel/battery.cpp`）和本 fork 的
-  解析器（`kernel/resolv.cpp`）
-- ✅ App 的 Java 编译通过，APK 构建成功（`0.5-1` 的那个：21,240,879 字节，
-  versionName `0.5-1`；SHA-256 在包旁边的 `.sha256` 文件里——**不写在这里**，
+- ✅ 内核编译通过（arm64 静态可执行文件，11.9 MB），含上游 v0.6 的网络栈
+  （`kernel/bsd_net.cpp`、`kernel/bsd_if.cpp`）、上游新加的手电筒（`kernel/torch.cpp`）与电池支持
+  （`kernel/battery.cpp`）和本 fork 的解析器（`kernel/resolv.cpp`）
+- ✅ App 的 Java 编译通过，APK 构建成功（`0.6-1` 的那个：23,392,508 字节，
+  versionName `0.6-1`；SHA-256 在包旁边的 `.sha256` 文件里——**不写在这里**，
   因为写下它的那次提交会改掉包的 versionCode，包的哈希也就跟着变了）
 - ✅ APK 签名验证通过（v2 + v3，`CN=iDroid 15 Pro debug`，证书 SHA-256
   `cd616f21352b84671897881f9f14b06cf88737c77e717ea5d54576747aab3acc`，能覆盖安装上一版）
 - ✅ APK 内容核对：GPU 三件套、`libfwprep.so`、guest 的音频驱动与守护进程、Vulkan 驱动
-与**官方 v0.5** 包 **逐字节一致**（`assets/LICENSE` 是本 fork 自己的，本就这样）；
+与它的 hook、**剪贴板的 Clip.app**、**macOS 的 Metal bundle** 与**官方 v0.6** 包 **逐字节一致**
+（19 个文件全中；`assets/LICENSE` 是本 fork 自己的，本就这样）；
 `classes.dex`、`AndroidManifest.xml` 和三个本机构建的 `.so` 确实不同；
-**包里的文件清单与官方 v0.5 一一对应**
+**包里的文件清单与官方 v0.6 一一对应**
 - ✅ 内核二进制里**没有**亮度那套（`AppleARMBacklight`、`IODisplayParameters`、
 `backlight-level` 等字样全无）；**有**本 fork 的无线那一套（`the wifi radio is added`、
 `the bluetooth radio is added`、`IONameAliases`、`IOKit radio: the %s radio is asked`、
 `CARD_CAPABILITIES`、`SCAN_RESULT`、`centauri`、`marconi-bt`），**没有**旧的
-「没找到无线控制器」那句；也**有**上游 v0.5 的新东西（触感的 `AHSFirmwareReadyNotifier`、
+「没找到无线控制器」那句；也**有**上游 v0.6 的新东西（手电筒的 `IDTS`、
+内存淘汰的 `jetsam`、DNS 的 `mDNSResponder`、触感的 `AHSFirmwareReadyNotifier`、
 磁盘大小的 `statfs`＋`private/var`、声音链路的 `eventlink`＋`task_identity`、
 传感器的 `IOHIDEventService`＋`FastPath`）
 - ✅ 内核二进制里确实带着本 fork 的解析器（`net.dns1`…`net.dns4`、`resolv.conf`
@@ -1065,7 +1116,7 @@ Android 不允许签名不同的包互相覆盖。要是每台机器自己生成
 - ✅ 包名、端口、socket 名与上游一致（`dev.idroid.panel` / 面板 27042 / 音频 27043 /
   `@dev.idroid.panel.gpu`），构建脚本不再改写源码
 - ✅ 从全新的 clone 构建通过：`git clone` → `fetch-upstream.sh` → `build-apk.sh`
-  （`fetch-upstream.sh` 走镜像约 7.5 MB/s，SHA-256 校验通过）
+  （`fetch-upstream.sh` 走镜像实测约 165 KB/s，SHA-256 校验通过）
 - ✅ `patches/` 里两个补丁在纯上游基线上 `git apply --check` 干净通过
 - ⏳ **未在真机验证**：三个修复的实际效果待小米 15 Pro 实测；`share-root.sh` 的
   挪文件 + `chown`/`chcon` 走 20 GB 的实际耗时、移交后 SELinux 标签够不够 App
