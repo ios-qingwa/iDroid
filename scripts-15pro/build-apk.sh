@@ -155,6 +155,17 @@ if [ -d "$U/assets/gpu-watch/reims-graphics.bundle" ]; then
   mkdir -p "$O/assets/gpu-watch"
   cp -R "$U/assets/gpu-watch/reims-graphics.bundle" "$O/assets/gpu-watch/"
 fi
+# The Mac's Metal bundle (the upstream's v0.6 carries it; Gpu.java installs it when the
+# app is the Mac).
+if [ -d "$U/assets/gpu-mac/reims-graphics.bundle" ]; then
+  mkdir -p "$O/assets/gpu-mac"
+  cp -R "$U/assets/gpu-mac/reims-graphics.bundle" "$O/assets/gpu-mac/"
+fi
+# The clipboard's guest app (Clip): the app puts it into iOS (Installer.installClip), and
+# it is built with the iOS SDK, so it comes from the upstream package.
+if [ -d "$U/assets/clip" ]; then
+  cp -R "$U/assets/clip" "$O/assets/"
+fi
 cp -R "$U/assets/audio/iDroidAudio.driver" "$O/assets/audio/"
 # The guest's daemons. The app puts what is in assets/daemons into the root's
 # /usr/libexec (GuestFiles.java): the IPA installer's daemon and the DNS bridge.
@@ -176,8 +187,9 @@ if [ "$FWPREP" = upstream ]; then
   fi
 fi
 (cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
-  lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu assets/audio assets/daemons assets/camera)
+  lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu assets/audio assets/daemons assets/camera assets/clip)
 if [ -d "$O/assets/gpu-watch" ]; then (cd "$O" && $ZIP "base.apk" assets/gpu-watch); fi
+if [ -d "$O/assets/gpu-mac" ]; then (cd "$O" && $ZIP "base.apk" assets/gpu-mac); fi
 for l in libidroid_vulkan.so libvulkan_freedreno.so libfile_redirect_hook.so \
          libgsl_alloc_hook.so libhook_impl.so libmain_hook.so; do
   if [ -f "$O/lib/arm64-v8a/$l" ]; then (cd "$O" && $ZIP "base.apk" "lib/arm64-v8a/$l"); fi
