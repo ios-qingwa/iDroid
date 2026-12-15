@@ -179,7 +179,7 @@ cp "$U/assets/daemons/idroid-installd" "$O/assets/daemons/"
 cp "$U/assets/daemons/idroid-dns" "$O/assets/daemons/"
 if [ -d "$U/assets/daemons-mac" ]; then
   mkdir -p "$O/assets/daemons-mac"
-  cp -R "$U/assets/daemons-mac" "$O/assets/daemons-mac/"
+  cp "$U/assets/daemons-mac/idroid-dns" "$O/assets/daemons-mac/"
 fi
 # The share extension's app: the app puts it into the guest (Installer, InstallJobs),
 # and it is built with the iOS SDK, so it comes from the upstream package.
