@@ -6,11 +6,11 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.StatFs;
 import android.provider.OpenableColumns;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -23,7 +23,6 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -150,32 +149,34 @@ final class Installer {
         String[] culprit = {null};
         try {
             if (!inbox.isDirectory() && !inbox.mkdirs()) throw new IOException("Cannot create inbox");
-            long size = size(c, uri), free = new StatFs(inbox.getPath()).getAvailableBytes();
-            if (size > free / 2) {
-                failure = c.getString(R.string.ipa_no_space,
-                        Setup.bytes(size > Long.MAX_VALUE / 2 ? Long.MAX_VALUE : size * 2), Setup.bytes(free));
+            store.save(job, "unpacking", "");
+            if (!part.mkdir()) throw new IOException("Cannot create staging directory");
+            staging = part;
+            int found = unpack(c, uri, part, store, job, why, culprit);
+            String incomplete = found == 0 ? IpaPayload.check(part) : null;
+            if (found != 0) {
+                if (found == 2 && culprit[0] != null && why[0] == R.string.ipa_encrypted)
+                    // A message this long does not fit in a toast: it says why the app
+                    // cannot run here and what to do about it, and it has to be read.
+                    failure = c.getString(R.string.ipa_encrypted_in, job.name, culprit[0]);
+                else if (found == 2) failure = c.getString(why[0], job.name);
+                else failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
+            } else if (incomplete != null) {
+                // The daemon would refuse this too, but only after copying it into the inbox.
+                failure = incomplete;
             } else {
-                store.save(job, "unpacking", "");
-                if (!part.mkdir()) throw new IOException("Cannot create staging directory");
-                staging = part;
-                int found = unpack(c, uri, part, store, job, why, culprit);
-                if (found != 0) {
-                    if (found == 2 && culprit[0] != null && why[0] == R.string.ipa_encrypted)
-                        // A message this long does not fit in a toast: it says why the app
-                        // cannot run here and what to do about it, and it has to be read.
-                        failure = c.getString(R.string.ipa_encrypted_in, job.name, culprit[0]);
-                    else if (found == 2) failure = c.getString(why[0], job.name);
-                    else failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
-                } else {
-                    // 先记录等待状态再发布完整目录，避免覆盖客体刚写回的结果。
-                    store.save(job, "waiting", "");
-                    if (!part.renameTo(new File(inbox, job.id))) throw new IOException("Cannot publish IPA");
-                }
+                // 先记录等待状态再发布完整目录，避免覆盖客体刚写回的结果。
+                store.save(job, "waiting", "");
+                if (!part.renameTo(new File(inbox, job.id))) throw new IOException("Cannot publish IPA");
             }
+        } catch (IpaSpace.Full e) {
+            failure = e.needed < 0 ? c.getString(R.string.ipa_storage_full)
+                    : c.getString(R.string.ipa_no_space, Setup.bytes(e.needed), Setup.bytes(e.free));
         } catch (IOException | RuntimeException e) {
             Log.e(TAG, "Cannot unpack IPA", e);
-            failure = c.getString(R.string.ipa_read_failed, job.name) +
-                    (e.getMessage() != null ? " " + e.getMessage() : "");
+            failure = diskFull(e) ? c.getString(R.string.ipa_storage_full)
+                    : c.getString(R.string.ipa_read_failed, job.name) +
+                            (e.getMessage() != null ? " " + e.getMessage() : "");
         }
         if (failure != null) {
             store.fail(job, staging, failure);
@@ -186,22 +187,90 @@ final class Installer {
         }
     }
 
-    static void installClip(Context context) {
+    static void manageHelper(Activity activity, Device device) {
+        File home = device.home(activity);
+        worker.execute(() -> {
+            try {
+                File info = helperInfo(home);
+                boolean installed = info != null;
+                boolean bundled;
+                try (java.util.zip.ZipFile apk = new java.util.zip.ZipFile(activity.getApplicationInfo().sourceDir)) {
+                    bundled = InstallJobs.bundledHelper(apk);
+                }
+                if (!installed && !bundled) {
+                    toast(activity, activity.getString(R.string.helper_unavailable));
+                    return;
+                }
+                boolean newer = installed && bundled && GuestFiles.differs(activity, InstallJobs.HELPER, info.getParentFile());
+                int message = device == Device.PAD
+                        ? (installed ? R.string.helper_remove_pad : R.string.helper_install_pad)
+                        : (installed ? R.string.helper_remove_confirm : R.string.helper_install_confirm);
+                activity.runOnUiThread(() -> {
+                    if (activity.isDestroyed() || activity.isFinishing() || Device.current(activity) != device) return;
+                    android.app.AlertDialog.Builder dialog = new android.app.AlertDialog.Builder(activity, R.style.Idroid_Dialog)
+                            .setTitle(R.string.share_install)
+                            .setMessage(message)
+                            .setNegativeButton(android.R.string.cancel, null);
+                    if (installed) {
+                        dialog.setPositiveButton(R.string.helper_remove, (d, i) -> {
+                            if (!signal(new File(new InstallJobs(home).inbox, ".wake"), (byte)'U'))
+                                toast(activity, activity.getString(R.string.helper_offline));
+                        });
+                        if (newer) dialog.setNeutralButton(R.string.helper_update, (d, i) -> installHelper(activity, device));
+                    } else dialog.setPositiveButton(R.string.helper_install, (d, i) -> installHelper(activity, device));
+                    dialog.show();
+                });
+            } catch (IOException e) {
+                Log.e(TAG, "Cannot inspect assistant", e);
+                toast(activity, activity.getString(R.string.share_failed));
+            }
+        });
+    }
+
+    private static File helperInfo(File home) throws IOException {
+        File[] containers = new File(home, "root/private/var/containers/Bundle/Application").listFiles();
+        if (containers != null) for (File container : containers) {
+            File info = new File(container, "Install.app/Info.plist");
+            if (info.isFile() && info.length() <= 65536 && new String(java.nio.file.Files.readAllBytes(info.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8).contains("<string>dev.idroid.install</string>")) return info;
+        }
+        return null;
+    }
+
+    private static void installHelper(Context context, Device device) {
         Context c = context.getApplicationContext();
         worker.execute(() -> {
-            File inbox = new InstallJobs(Device.PHONE.home(c)).inbox;
+            File inbox = new InstallJobs(device.home(c)).inbox;
             // Use the IPA worker's staging names so recovery can reclaim interrupted copies.
-            // No job record: Clip is bundled with the app and keeps the guest's error alerts.
+            // Bundled apps keep the guest's error alerts.
             File entry = new File(inbox, InstallJobs.newId());
             File stage = new File(entry + ".part");
             try {
-                if (GuestFiles.copy(c, "assets/clip/", stage) < 2 || !stage.renameTo(entry))
-                    throw new IOException("Could not stage Clip");
+                if (GuestFiles.copy(c, "assets/share/", stage) < 2 || !stage.renameTo(entry))
+                    throw new IOException("Could not stage assistant");
                 wake(new File(inbox, ".wake"));
-                toast(c, c.getString(R.string.clip_pending));
+                toast(c, c.getString(R.string.share_pending));
             } catch (IOException e) {
                 InstallJobs.deletePart(stage);
-                toast(c, c.getString(R.string.clip_failed));
+                toast(c, c.getString(R.string.share_failed));
+            }
+        });
+    }
+
+    static void shared(Context app, InstallJobs store, String key) {
+        worker.execute(() -> {
+            try {
+                File file = store.claimShare(key);
+                if (file == null) return;
+                InstallJobs.Job job = store.resumeShare(key, file);
+                if (job != null) {
+                    store.save(job, "queued", "");
+                    install(app, store, job, Uri.fromFile(file));
+                }
+                InstallJobs.deletePart(new File(store.pendingShares, key));
+            } catch (IOException | RuntimeException e) {
+                Log.e(TAG, "Cannot install shared package", e);
+                toast(app, app.getString(R.string.ipa_status_error));
             }
         });
     }
@@ -209,50 +278,70 @@ final class Installer {
     /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it; 2: an app iOS cannot take. */
     private static int unpack(Context c, Uri uri, File to, InstallJobs store, InstallJobs.Job job,
             int[] why, String[] culprit) throws IOException {
-        try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
-            if (raw == null) throw new IOException("no stream");
-            ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw, 1 << 16));
-            boolean any = false, payload = false;
-            long last = android.os.SystemClock.elapsedRealtime();
-            byte[] buf = new byte[1 << 16];
-            for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
-                any = true;
-                File f = InstallJobs.payloadFile(to, e.getName());
-                if (f == null) continue;
-                payload = true;
-                if (e.isDirectory()) {
-                    f.mkdirs();
-                    continue;
-                }
-                f.getParentFile().mkdirs();
-                try (OutputStream out = new FileOutputStream(f)) {
-                    // The app's own executable (the file right in the .app folder) is looked at
-                    // on the way: what iOS cannot take of it is said before anything is sent.
-                    byte[] head = readHead(zip, e.getName());
-                    if (head != null) {
-                        out.write(head, 0, head.length);
-                        if (MachO.isMachO(head)) {
-                            int problem = MachO.problem(head);
-                            if (problem != 0) {
-                                why[0] = problem;
-                                culprit[0] = e.getName();  // which executable it is
-                                return 2;
-                            }
+        IpaSpace space = new IpaSpace(to::getUsableSpace);
+        try (AssetFileDescriptor asset = c.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            if (asset == null) throw new IOException("no stream");
+            // 仅对完整普通文件读取中央目录。管道和子区间直接从原始流解包，避免重复请求文件。
+            long length = asset.getParcelFileDescriptor().getStatSize();
+            boolean whole = length >= 0 && asset.getStartOffset() == 0
+                    && (asset.getDeclaredLength() < 0 || asset.getDeclaredLength() == length);
+            space.check(whole ? IpaSpace.payloadBytes(new File("/proc/self/fd/" +
+                    asset.getParcelFileDescriptor().getFd())) : 0);
+            try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(asset.createInputStream(), 1 << 16))) {
+                return extract(to, store, job, zip, space, why, culprit);
+            }
+        }
+    }
+
+    private static int extract(File to, InstallJobs store, InstallJobs.Job job,
+                               ZipInputStream zip, IpaSpace space, int[] why, String[] culprit) throws IOException {
+        boolean any = false, payload = false;
+        InstallJobs.Payload entries = new InstallJobs.Payload();
+        long last = android.os.SystemClock.elapsedRealtime();
+        byte[] buf = new byte[1 << 16];
+        for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+            any = true;
+            // macOS stores a file's extended attributes as ._NAME beside it, and the daemon counts
+            // Payload/._Name.app as a second app: leave them out, as scripts/install-ipa.sh does.
+            if (IpaPayload.sidecar(e.getName())) continue;
+            File f = entries.entry(to, e.getName());
+            if (f == null) continue;
+            payload = true;
+            space.entry();
+            if (e.isDirectory()) {
+                f.mkdirs();
+                continue;
+            }
+            f.getParentFile().mkdirs();
+            try (OutputStream out = new FileOutputStream(f)) {
+                // The app's own executable (the file right in the .app folder) is looked at
+                // on the way: what iOS cannot take of it is said before anything is sent.
+                byte[] head = readHead(zip, e.getName());
+                if (head != null) {
+                    out.write(head, 0, head.length);
+                    if (MachO.isMachO(head)) {
+                        int problem = MachO.problem(head);
+                        if (problem != 0) {
+                            why[0] = problem;
+                            culprit[0] = e.getName();  // which executable it is
+                            return 2;
                         }
                     }
-                    for (int n; (n = zip.read(buf)) > 0; ) {
-                        out.write(buf, 0, n);
-                        job.bytes += n;
-                        long now = android.os.SystemClock.elapsedRealtime();
-                        if (now - last >= 350) {
-                            store.save(job, "unpacking", "");
-                            last = now;
-                        }
+                }
+                for (int n; (n = zip.read(buf)) > 0; ) {
+                    space.beforeWrite(n);
+                    out.write(buf, 0, n);
+                    job.bytes += n;
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - last >= 350) {
+                        store.save(job, "unpacking", "");
+                        last = now;
                     }
                 }
             }
-            return !any ? -1 : payload ? 0 : 1;
         }
+        space.check(0);
+        return !any ? -1 : payload ? 0 : 1;
     }
 
     /**
@@ -348,13 +437,11 @@ final class Installer {
         }
     }
 
-    private static long size(Context c, Uri u) {
-        try (Cursor cur = c.getContentResolver().query(u, new String[] {OpenableColumns.SIZE}, null, null, null)) {
-            if (cur != null && cur.moveToFirst() && !cur.isNull(0)) return cur.getLong(0);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "no size for " + u, e);
+    private static boolean diskFull(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof ErrnoException && ((ErrnoException) t).errno == OsConstants.ENOSPC) return true;
         }
-        return -1;
+        return false;
     }
 
     /** A byte into the daemon's FIFO; nothing if nobody reads it (iOS not running yet). */
@@ -364,6 +451,11 @@ final class Installer {
 
     static boolean quickAction(Context c, byte command) {
         return signal(new File(Device.PHONE.home(c), "quick-actions.fifo"), command);
+    }
+
+    static boolean checkNetwork(Context c, Device device) {
+        return device.ios() && Device.current(c) == device && device.installed(c)
+                && signal(new File(device.home(c), "quick-actions.fifo"), (byte)'D');
     }
 
     private static boolean signal(File fifo, byte command) {

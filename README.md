@@ -21,6 +21,104 @@
 ---
 
 ## 快速开始
+iDroid runs an unmodified iOS system on Android — up to the Home Screen and apps — natively
+on your phone's arm64 CPU, inside an ordinary app, without root or flashing. There is no CPU
+emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's XNU kernel.
+
+> **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
+> software: the app downloads the firmware directly from Apple's servers onto your device.
+
+## Demo
+
+<p align="center">
+  <a href="https://youtube.com/shorts/Af5EwiU-crM">
+    <img src="https://img.youtube.com/vi/Af5EwiU-crM/maxresdefault.jpg" alt="iOS 27.2 running on Android in an ordinary app" width="600">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://youtube.com/shorts/Af5EwiU-crM">Watch on YouTube Shorts: iOS 27.2 running on Android in an ordinary app</a>
+  · Interactive preview at <a href="https://idroid.run/">idroid.run</a>
+</p>
+
+## What it can do
+
+- **Ordinary app, no flashing or root.** Your Android system and data stay untouched.
+  Switching away keeps iOS running in the background; force-stopping or uninstalling the app
+  shuts it down cleanly.
+- **Native speed.** iOS code runs directly on your phone's CPU with no instruction
+  translation. After initial setup, iOS boots to the Home Screen in under a minute.
+- **Hardware-accelerated graphics (up to 120 FPS).** On supported GPUs, Metal runs on your
+  phone's GPU via Vulkan at up to your screen's refresh rate; otherwise iOS falls back to
+  CPU rendering.
+- **Full-screen touch, gestures, keys, and sound.** Displays edge-to-edge around camera
+  cutouts, supports iOS edge swipes (Home, Control Center) and Android volume keys, and
+  plays iOS audio through your speaker.
+- **Internet access.** iOS apps share your Android device's outbound network connection,
+  while internal listening services stay confined to loopback.
+- **Install `.ipa` apps.** Share an `.ipa` file to iDroid or open it with *"Install in
+  iOS"* to install unencrypted builds onto the Home Screen. (App Store downloads are
+  encrypted and will not run.) The same installer accepts IPA-format `.tipa` files.
+  For downloads inside iOS, install **iDroid Assistant** in Android settings
+  within iDroid, then share a file from Files to iDroid and confirm in iOS.
+  This does not provide TrollStore privileges.
+
+## How it works
+
+Android phones and iPhones share the arm64 architecture, so iDroid replaces only the kernel:
+
+- **`ikernel` plays XNU.** Every system call iOS makes is intercepted via `seccomp` and
+  answered by `ikernel` (BSD calls, Mach IPC, IOKit, and more).
+- **Real processes.** Each iOS process runs as a Linux process inside the app's sandbox,
+  sharing kernel state through shared memory.
+- **Metal on your GPU.** On supported GPUs, Metal is translated to Vulkan through
+  [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and `metal2vulkan`, with CPU
+  rendering as fallback.
+- **Hardware described, not emulated.** The display, touch, volume keys, speaker, and motion
+  sensors (accelerometer, gyroscope, magnetometer, with device motion and which way up the
+  phone is held, so the screen turns with it) are exposed directly to iOS as its own devices.
+
+For technical details, see [docs/architecture.md](docs/architecture.md) and
+[gpu/README.md](gpu/README.md).
+
+## Requirements
+
+The in-app setup guide checks your device automatically. See
+[KNOWN-ISSUES.md](KNOWN-ISSUES.md) for current device and GPU compatibility.
+
+| Requirement | Details |
+| --- | --- |
+| **Processor** | arm64 with LSE atomics |
+| **Kernel** | Linux 4.19+ without pointer authentication. With it, Linux 5.13+ or a kernel with PAC key control backported (e.g. Android 5.10 GKI). |
+| **Memory** | 6 GB RAM for iOS, 8 GB recommended. Support for 4 GB is experimental. Enable memory expansion if available. |
+| **Free storage** | 50 GB free (less when using a local IPSW file) |
+| **GPU** | Optional. Vulkan hardware rendering needs Android 11 or later and a supported GPU. Otherwise iOS draws on the CPU. |
+| **Firmware** | iOS 27.2.1 for iPhone 14, downloaded from Apple's servers during setup (Apple's software, under Apple's license; complying with that license is up to you) |
+
+## Getting started
+
+1. Download the latest `iDroid-*.apk` from
+   [Releases](https://github.com/tiann/iDroid/releases/latest), install it, and open it.
+   Untested builds of the latest code, made at every change, are the
+   [beta](https://github.com/tiann/iDroid/releases/tag/beta) pre-release; turn on
+   **Settings → Beta builds** to be offered them in the app.
+2. Follow the first-run setup guide:
+   - **Check device:** checks processor, kernel, memory, storage, and GPU.
+   - **Allow processes:** lifts Android's child-process ("phantom process") limit
+     (Developer options on Android 13+, ADB on Android 12) and allows background running.
+   - **Get firmware:** downloads the required firmware (~11 GB, resumable) from Apple's
+     servers, or lets you pick a local IPSW file already on your phone.
+   - **Prepare:** unpacks and prepares the firmware on the phone (about two minutes).
+3. **Boot iOS.** The first boot takes a few minutes at the Apple logo, like setting up a
+   newly restored iPhone. Later boots take under a minute and go straight to the Home Screen
+   (there is no lock screen, and the side button does not lock).
+
+### Running in Docker
+
+You can also run iDroid on an `arm64` Linux host (Linux 5.13+) or an Apple Silicon Mac
+(via OrbStack, Docker Desktop, or Colima) with at least 8 GB of RAM available to Docker
+(on macOS, allocate at least 8 GB to the Docker VM) and ~40 GB free disk:
+>>>>>>> v0.8
 
 ```sh
 git clone <this repo>

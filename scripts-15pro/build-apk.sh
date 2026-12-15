@@ -15,12 +15,13 @@
 #                        the DNS bridge) and, when Go is missing, the firmware's
 #                        preparation
 #
-# The upstream package is the release v0.6, the one this tree is based on: the GPU
-# path, the speaker's driver, the guest's daemons (the IPA installer's, the DNS
-# bridge and the camera provider), the Vulkan driver with its hooks and, when Go is
-# missing, the firmware's preparation all come from it. Taking v0.6's (not v0.5's)
-# is what brings that release's iPad and Mac support, its clipboard, its torch and
-# its GPU fixes into the package.
+# The upstream package is the release v0.8, the one this tree is based on: the GPU
+# path, the speakers' drivers (iOS's and macOS's), the guest's daemons (the IPA
+# installer's, the DNS bridge and the camera provider), the share extension's app,
+# the Vulkan driver with its hooks and, when Go is missing, the firmware's
+# preparation all come from it. Taking v0.8's (not v0.6's) is what brings that
+# release's macOS desktop, its share extension, its Wi-Fi work and its GPU fixes
+# into the package.
 set -e
 cd "$(dirname "$0")/.."
 WS="$(pwd)"
@@ -33,7 +34,7 @@ JAR="$SDK/platforms/android-36/android.jar"
 NDK="${ANDROID_NDK:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1)}"
 export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK" ANDROID_NDK="$NDK"
 O="build/apk"
-UPSTREAM_APK="${UPSTREAM_APK:-$WS/upstream/iDroid-v0.6.apk}"
+UPSTREAM_APK="${UPSTREAM_APK:-$WS/upstream/iDroid-v0.8.apk}"
 UPSTREAM_DIR="$WS/upstream"
 
 [ -f "$JAR" ] || { echo "build-apk.sh: no android.jar at $JAR"; exit 1; }
@@ -41,7 +42,7 @@ UPSTREAM_DIR="$WS/upstream"
 [ -f "$UPSTREAM_APK" ] || {
   echo "build-apk.sh: no upstream APK at $UPSTREAM_APK"
   echo "  Get it:  sh scripts-15pro/fetch-upstream.sh"
-  echo "  (the release v0.6's package, checked against its SHA-256)"
+  echo "  (the release v0.8's package, checked against its SHA-256)"
   exit 1
 }
 
@@ -128,7 +129,7 @@ if command -v go >/dev/null 2>&1; then
   fi
 else
   echo "build-apk.sh: no Go: the firmware's preparation is the upstream one"
-  echo "  (the upstream v0.6's one installs from a local IPSW file too, and knows the camera)"
+  echo "  (the upstream v0.8's one installs from a local IPSW file too, and knows the camera)"
 fi
 
 # ---- the parts taken from the upstream package ----------------------------------------
@@ -161,18 +162,30 @@ if [ -d "$U/assets/gpu-mac/reims-graphics.bundle" ]; then
   mkdir -p "$O/assets/gpu-mac"
   cp -R "$U/assets/gpu-mac/reims-graphics.bundle" "$O/assets/gpu-mac/"
 fi
-# The clipboard's guest app (Clip): the app puts it into iOS (Installer.installClip), and
-# it is built with the iOS SDK, so it comes from the upstream package.
-if [ -d "$U/assets/clip" ]; then
-  cp -R "$U/assets/clip" "$O/assets/"
-fi
+# The speakers' drivers: the one for iOS and the one for macOS (GuestFiles.java puts
+# them into the root as plug-ins). They are built with the iOS SDK, so they come from
+# the upstream package.
 cp -R "$U/assets/audio/iDroidAudio.driver" "$O/assets/audio/"
+if [ -d "$U/assets/audio-mac/iDroidAudio.driver" ]; then
+  mkdir -p "$O/assets/audio-mac"
+  cp -R "$U/assets/audio-mac/iDroidAudio.driver" "$O/assets/audio-mac/"
+fi
 # The guest's daemons. The app puts what is in assets/daemons into the root's
 # /usr/libexec (GuestFiles.java): the IPA installer's daemon and the DNS bridge.
 # Both are built with the iOS SDK (scripts/build-dns.sh and scripts/build-installer.sh
-# need a Mac), so they come from the upstream package.
+# need a Mac), so they come from the upstream package. The macOS ones are their own
+# builds (assets/daemons-mac).
 cp "$U/assets/daemons/idroid-installd" "$O/assets/daemons/"
 cp "$U/assets/daemons/idroid-dns" "$O/assets/daemons/"
+if [ -d "$U/assets/daemons-mac" ]; then
+  mkdir -p "$O/assets/daemons-mac"
+  cp -R "$U/assets/daemons-mac" "$O/assets/daemons-mac/"
+fi
+# The share extension's app: the app puts it into the guest (Installer, InstallJobs),
+# and it is built with the iOS SDK, so it comes from the upstream package.
+if [ -d "$U/assets/share" ]; then
+  cp -R "$U/assets/share" "$O/assets/"
+fi
 # The camera's provider: the guest's side of the capture (built with the iOS SDK,
 # scripts/build-camera.sh, needs a Mac). The app copies it into the root at every
 # boot and hands it to fwprep, which puts its services in the registry.
@@ -187,7 +200,9 @@ if [ "$FWPREP" = upstream ]; then
   fi
 fi
 (cd "$O" && $ZIP "base.apk" lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
-  lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu assets/audio assets/daemons assets/camera assets/clip)
+  lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu assets/audio assets/daemons assets/camera assets/share)
+if [ -d "$O/assets/audio-mac" ]; then (cd "$O" && $ZIP "base.apk" assets/audio-mac); fi
+if [ -d "$O/assets/daemons-mac" ]; then (cd "$O" && $ZIP "base.apk" assets/daemons-mac); fi
 if [ -d "$O/assets/gpu-watch" ]; then (cd "$O" && $ZIP "base.apk" assets/gpu-watch); fi
 if [ -d "$O/assets/gpu-mac" ]; then (cd "$O" && $ZIP "base.apk" assets/gpu-mac); fi
 for l in libidroid_vulkan.so libvulkan_freedreno.so libfile_redirect_hook.so \
