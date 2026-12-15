@@ -180,7 +180,7 @@ final class Installer {
         }
         if (failure != null) {
             store.fail(job, staging, failure);
-            if (why[0] != 0) say(ui, c.getString(R.string.ipa_encrypted_title), failure);
+            if (why[0] != 0) say(ui, c, c.getString(R.string.ipa_encrypted_title), failure);
         } else {
             wake(new File(inbox, ".wake"));
             watchGuest(c, job.name);  // what iOS makes of it is said in its log
@@ -265,7 +265,7 @@ final class Installer {
                 InstallJobs.Job job = store.resumeShare(key, file);
                 if (job != null) {
                     store.save(job, "queued", "");
-                    install(app, store, job, Uri.fromFile(file));
+                    install(app, store, job, Uri.fromFile(file), null);
                 }
                 InstallJobs.deletePart(new File(store.pendingShares, key));
             } catch (IOException | RuntimeException e) {
@@ -373,9 +373,14 @@ final class Installer {
      * copied. A toast that long is gone before it is read, and this is the message
      * that says why the app cannot run here and what to do about it.
      */
-    private static void say(Context ui, String title, String text) {
-        if (ui == null) return;
+    private static void say(Context ui, Context app, String title, String text) {
         Log.w(TAG, title + ": " + text);
+        if (ui == null) {
+            // No window to put a dialog in (the app was shared into, without a page of
+            // its own open): the toast is what is left.
+            Toast.makeText(app, text, Toast.LENGTH_LONG).show();
+            return;
+        }
         new Handler(Looper.getMainLooper()).post(() -> {
             try {
                 new android.app.AlertDialog.Builder(ui)
@@ -385,7 +390,7 @@ final class Installer {
                         .show();
             } catch (Exception e) {
                 // No window to put a dialog in: the toast is what is left.
-                Toast.makeText(ui, text, Toast.LENGTH_LONG).show();
+                Toast.makeText(app, text, Toast.LENGTH_LONG).show();
             }
         });
     }
